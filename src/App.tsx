@@ -3,8 +3,9 @@ import { Trophy, RefreshCw, PartyPopper, Settings, Target, Zap, LogOut, Check, S
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { FirebaseMessaging } from '@capacitor-firebase/messaging';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { Share } from '@capacitor/share';
 
-const APP_VERSION = "2.1.1"; 
+const APP_VERSION = "2.1.4"; 
 const DEBUG_MODE = false; // Set to true to show test buttons and debug info in settings
 const API_BASE = 'https://us-central1-they-lost.cloudfunctions.net/registerToken';
 const APP_ICON = "https://ik.imagekit.io/ipi1yjzh9/theylost%20icon%20512.png";
@@ -276,8 +277,28 @@ function App() {
     try { return JSON.parse(localStorage.getItem('tl_hated_teams') || '[]'); } catch (e) { return []; }
   });
   
+  const [userId] = useState(() => {
+    try {
+      const existing = localStorage.getItem('tl_user_id');
+      if (existing) return existing;
+      const id = crypto.randomUUID();
+      localStorage.setItem('tl_user_id', id);
+      return id;
+    } catch (e) { return 'anonymous'; }
+  });
+
   const [notifiedGames, setNotifiedGames] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('tl_notified_games') || '[]'); } catch (e) { return []; }
+    try {
+      const stored = JSON.parse(localStorage.getItem('tl_notified_games') || '{}');
+      const cutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
+      // Migrate from old array-of-strings format
+      if (Array.isArray(stored)) {
+        const now = Date.now();
+        return Object.fromEntries(stored.map(id => [id, now]));
+      }
+      // Prune entries older than 3 days
+      return Object.fromEntries(Object.entries(stored).filter(([, ts]) => (ts as number) > cutoff));
+    } catch (e) { return {}; }
   });
 
   const [rawGameEvents, setRawGameEvents] = useState([]);
@@ -309,24 +330,111 @@ function App() {
   // Stores notification body when tapped, so we can match to a game once results load
   const pendingNotificationRef = useRef(null);
 
+  // Track tap listener handles separately — these register immediately, not on delay
+  const tapListenersRef = useRef([]);
+
+  // Handle a notification tap — dismiss current celebration, store body, refresh scores
+  // Wrapped in a ref so the early-mount listener always calls the latest version
+  const handleNotificationTapRef = useRef(null);
+  handleNotificationTapRef.current = (body) => {
+    if (!body) return;
+    console.log("👆 Notification tapped with body:", body);
+    
+    // Dismiss any celebration currently on screen
+    setCelebration(null);
+    setShowCelebration(false);
+    
+    // Try to match immediately if we have game results
+    const matched = showCelebrationFromNotification(body);
+    if (!matched) {
+      // Game results may not be loaded yet — store for later matching
+      pendingNotificationRef.current = body;
+      // Switch to scoreboard view so the celebration shows when it matches
+      setView('scoreboard');
+      checkLiveScores(false);
+    }
+  };
+
+  // Register notification TAP listeners IMMEDIATELY on mount — no delay.
+  // These must be ready before the app finishes loading because the user
+  // may have cold-launched the app by tapping a notification.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    const registerTapListeners = async () => {
+      try {
+        // Clean up any previous tap listeners
+        for (const handle of tapListenersRef.current) {
+          try { await handle.remove(); } catch (_) {}
+        }
+        tapListenersRef.current = [];
+
+        // Listen for background/quit push notification taps (FCM)
+        const t1 = await FirebaseMessaging.addListener('notificationActionPerformed', (event) => {
+          console.log("👆 FCM notificationActionPerformed:", event);
+          const body = event.notification?.body || event.notification?.data?.body || "";
+          handleNotificationTapRef.current?.(body);
+        });
+
+        // Listen for local notification taps (foreground-scheduled)
+        const t2 = await LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
+          console.log("👆 Local notification tapped:", event);
+          const body = event.notification?.extra?.notificationBody || event.notification?.body || "";
+          handleNotificationTapRef.current?.(body);
+        });
+
+        tapListenersRef.current = [t1, t2];
+        console.log("✅ Tap listeners registered");
+      } catch (e) {
+        console.error("Failed to register tap listeners:", e);
+      }
+    };
+
+    registerTapListeners();
+
+    return () => {
+      tapListenersRef.current.forEach(h => { try { h.remove(); } catch(_) {} });
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Try to match a notification body to a current game result and show celebration
   const showCelebrationFromNotification = (body) => {
     if (!body) return false;
     const bodyLower = body.toLowerCase();
     const results = gameResultsRef.current;
     
-    // Search for a matching LOST game by team name or mascot
-    const match = results.find(g => {
-      if (g.status !== 'LOST') return false;
+    // Score each LOST game by how well it matches the notification body
+    // Mascot matches are more specific than city names (e.g., "Celtics" vs "Boston")
+    let bestMatch = null;
+    let bestScore = 0;
+    
+    results.forEach(g => {
+      if (g.status !== 'LOST') return;
+      let score = 0;
       const teamName = (g.team.name || '').toLowerCase();
       const mascot = (g.team.mascot || '').toLowerCase();
-      return bodyLower.includes(teamName) || bodyLower.includes(mascot);
+      const oppName = (g.opponentTeam.name || '').toLowerCase();
+      const oppMascot = (g.opponentTeam.mascot || '').toLowerCase();
+      
+      // Mascot is the most specific identifier
+      if (mascot && bodyLower.includes(mascot)) score += 10;
+      // City/team name is less specific (e.g., "Boston" could be Red Sox or Celtics)
+      if (teamName && bodyLower.includes(teamName)) score += 5;
+      // Opponent names appearing confirms the right game
+      if (oppMascot && bodyLower.includes(oppMascot)) score += 3;
+      if (oppName && bodyLower.includes(oppName)) score += 2;
+      
+      if (score > bestScore) {
+        bestScore = score;
+        bestMatch = g;
+      }
     });
     
-    if (match) {
+    if (bestMatch) {
       setCelebration({
         gif: pickRandom(CELEBRATION_GIFS_LIST),
-        game: match,
+        game: bestMatch,
         tagline: pickRandom(CELEBRATION_ONELINERS)
       });
       setView('scoreboard');
@@ -364,7 +472,7 @@ function App() {
         const options = {
             url: API_BASE,
             headers: { 'Content-Type': 'application/json' },
-            data: { email: "mattdc@gmail.com", fcmToken: token, selectedTeams: finalTeams }
+            data: { userId, fcmToken: token, selectedTeams: finalTeams }
         };
         await CapacitorHttp.post(options);
         setSyncStatus('✅ Registered');
@@ -469,41 +577,14 @@ function App() {
          });
       });
 
-      // Listen for background/quit push notification taps (FCM)
-      const h2 = await FirebaseMessaging.addListener('notificationActionPerformed', (event) => {
-        console.log("👆 FCM notification tapped:", event);
-        const body = event.notification?.body || event.notification?.data?.body || "";
-        if (body) {
-          const matched = showCelebrationFromNotification(body);
-          if (!matched) {
-            // Game results may not be loaded yet — store for later
-            pendingNotificationRef.current = body;
-            checkLiveScores(false); // refresh scores so we can match
-          }
-        }
-      });
-
-      // Listen for local notification taps (foreground-scheduled)
-      const h3 = await LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
-        console.log("👆 Local notification tapped:", event);
-        const body = event.notification?.extra?.notificationBody || event.notification?.body || "";
-        if (body) {
-          const matched = showCelebrationFromNotification(body);
-          if (!matched) {
-            pendingNotificationRef.current = body;
-            checkLiveScores(false);
-          }
-        }
-      });
-
       // Listen for token refreshes — FCM can rotate tokens
-      const h4 = await FirebaseMessaging.addListener('tokenReceived', (event) => {
+      const h2 = await FirebaseMessaging.addListener('tokenReceived', (event) => {
         console.log("🔄 FCM token refreshed:", event.token);
         setFcmToken(event.token);
         syncPreferencesWithServer(event.token, hatedTeamsRef.current);
       });
 
-      pushListenersRef.current = [h1, h2, h3, h4];
+      pushListenersRef.current = [h1, h2];
 
       // Get FCM token directly — this is the key difference from the generic plugin
       await attemptGetToken();
@@ -706,21 +787,33 @@ function App() {
     // Keep ref in sync for notification tap handlers
     gameResultsRef.current = gameResults;
 
-    gameResults.forEach(g => {
-      if (g.status === 'LOST' && !notifiedGames.includes(g.gameId)) {
-        setCelebration({
-          gif: pickRandom(CELEBRATION_GIFS_LIST),
-          game: g,
-          tagline: pickRandom(CELEBRATION_ONELINERS)
-        });
-        setNotifiedGames(prev => [...prev, g.gameId]);
-      }
-    });
+    // Collect all new (unnotified) losses
+    const newLosses = gameResults.filter(
+      g => g.status === 'LOST' && !notifiedGames[g.gameId]
+    );
 
-    // If there's a pending notification tap waiting for gameResults, try to match it now
+    // If there's a pending notification tap, it takes priority over auto-celebration
     if (pendingNotificationRef.current && gameResults.length > 0) {
       const matched = showCelebrationFromNotification(pendingNotificationRef.current);
       if (matched) pendingNotificationRef.current = null;
+      // Mark ALL new losses as notified regardless, so they don't re-trigger later
+      if (newLosses.length > 0) {
+        setNotifiedGames(prev => ({ ...prev, ...Object.fromEntries((newLosses as any[]).map(g => [g.gameId, Date.now()])) }));
+      }
+      return; // Skip auto-celebration — the tapped notification's game is showing
+    }
+
+    // No pending notification — show auto-celebration for the most recent new loss
+    if (newLosses.length > 0) {
+      // Show celebration for the last new loss (most recently finished game)
+      const latestLoss = newLosses[newLosses.length - 1];
+      setCelebration({
+        gif: pickRandom(CELEBRATION_GIFS_LIST),
+        game: latestLoss,
+        tagline: pickRandom(CELEBRATION_ONELINERS)
+      });
+      // Mark all new losses as notified
+      setNotifiedGames(prev => [...new Set([...prev, ...newLosses.map(g => g.gameId)])]);
     }
   // We intentionally only run this when gameResults changes.
   // notifiedGames is read but we don't want it as a dep (would cause loops).
@@ -751,20 +844,20 @@ function App() {
     setHatedTeams(prev => {
       const isRemoving = prev.includes(id);
       if (isRemoving) {
-        setNotifiedGames(notified => notified.filter(gameId => {
+        setNotifiedGames(notified => Object.fromEntries(Object.entries(notified).filter(([gameId]) => {
           const game = rawGameEvents.find(e => e.id === gameId);
           if (!game) return true;
-          
-          const h = game.competitions?.[0]?.competitors?.find(c => c.homeAway === 'home');
-          const a = game.competitions?.[0]?.competitors?.find(c => c.homeAway === 'away');
+
+          const h = game.competitions?.[0]?.competitors?.find((c: any) => c.homeAway === 'home');
+          const a = game.competitions?.[0]?.competitors?.find((c: any) => c.homeAway === 'away');
           if (!h || !a) return true;
-          
+
           const teamAbbr = id.split('_')[0];
           const homeAbbr = h.team.abbreviation.toLowerCase();
           const awayAbbr = a.team.abbreviation.toLowerCase();
-          
+
           return homeAbbr !== teamAbbr && awayAbbr !== teamAbbr;
-        }));
+        })));
         return prev.filter(t => t !== id);
       } else {
         // When ADDING a team, pre-mark any already-finished losses as notified
@@ -790,7 +883,7 @@ function App() {
           }).map(e => e.id);
           
           if (existingLossIds.length > 0) {
-            setNotifiedGames(notified => [...new Set([...notified, ...existingLossIds])]);
+            setNotifiedGames(notified => ({ ...notified, ...Object.fromEntries(existingLossIds.map((gId: string) => [gId, Date.now()])) }));
           }
         }
         return [...prev, id];
@@ -829,45 +922,45 @@ function App() {
   const openShare = (g) => {
     const lib = {
       Casual: [
-        "So... [TEAM] lost [SCORE]-[OPP_SCORE]. 😬 [LINK]",
-        "Yes! [TEAM] dropped one. [SCORE]-[OPP_SCORE]. [LINK]",
-        "Welp. [TEAM] just lost [SCORE]-[OPP_SCORE] 🤷 [LINK]",
-        "Update: [TEAM] couldn't pull it off. [SCORE]-[OPP_SCORE]. [LINK]",
-        "Not their night... [TEAM] lost [SCORE]-[OPP_SCORE]. [LINK]",
-        "[TEAM] took the L tonight. [SCORE]-[OPP_SCORE]. [LINK]",
-        "Well well well... [TEAM] lost [SCORE]-[OPP_SCORE] 👀 [LINK]",
-        "Just checking in: [TEAM] lost [SCORE]-[OPP_SCORE]. [LINK]",
-        "Friendly reminder that [TEAM] lost today. [SCORE]-[OPP_SCORE]. [LINK]",
-        "Tough day for [TEAM] fans. [SCORE]-[OPP_SCORE]. [LINK]",
-        "In case you missed it: [TEAM] lost [SCORE]-[OPP_SCORE]. [LINK]"
+        "So... [TEAM] lost [OPP_SCORE]-[SCORE]. 😬 [LINK]",
+        "Yes! [TEAM] dropped one. [OPP_SCORE]-[SCORE]. [LINK]",
+        "Welp. [TEAM] just lost [OPP_SCORE]-[SCORE] 🤷 [LINK]",
+        "Update: [TEAM] couldn't pull it off. [OPP_SCORE]-[SCORE]. [LINK]",
+        "Not their night... [TEAM] lost [OPP_SCORE]-[SCORE]. [LINK]",
+        "[TEAM] took the L tonight. [OPP_SCORE]-[SCORE]. [LINK]",
+        "Well well well... [TEAM] lost [OPP_SCORE]-[SCORE] 👀 [LINK]",
+        "Just checking in: [TEAM] lost [OPP_SCORE]-[SCORE]. [LINK]",
+        "Friendly reminder that [TEAM] lost today. [OPP_SCORE]-[SCORE]. [LINK]",
+        "Tough day for [TEAM] fans. [OPP_SCORE]-[SCORE]. [LINK]",
+        "In case you missed it: [TEAM] lost [OPP_SCORE]-[SCORE]. [LINK]"
       ],
       'THEY LOST': [
-        "FINAL: [TEAM] [SCORE], [OPP] [OPP_SCORE]. [LINK]",
-        "THEY LOST! [TEAM] [SCORE], [OPP] [OPP_SCORE]. [LINK]",
-        "GAME OVER: [TEAM] falls [SCORE]-[OPP_SCORE]. [LINK]",
-        "IT HAPPENED. [TEAM] [SCORE], [OPP] [OPP_SCORE]. [LINK]",
-        "[TEAM] LOST [SCORE]-[OPP_SCORE] 🎉 [LINK]",
-        "LOSS ALERT: [TEAM] [SCORE], [OPP] [OPP_SCORE]. [LINK]",
-        "🚨 [TEAM] DEFEATED 🚨 [SCORE]-[OPP_SCORE]. [LINK]",
-        "Another one bites the dust: [TEAM] [SCORE]-[OPP_SCORE]. [LINK]",
-        "[TEAM] GOES DOWN [SCORE]-[OPP_SCORE]. [LINK]",
-        "CONFIRMED: [TEAM] lost to [OPP] [SCORE]-[OPP_SCORE]. [LINK]"
+        "FINAL: [OPP] [OPP_SCORE], [TEAM] [SCORE]. [LINK]",
+        "THEY LOST! [OPP] [OPP_SCORE], [TEAM] [SCORE]. [LINK]",
+        "GAME OVER: [TEAM] falls [OPP_SCORE]-[SCORE]. [LINK]",
+        "IT HAPPENED. [OPP] [OPP_SCORE], [TEAM] [SCORE]. [LINK]",
+        "[TEAM] LOST [OPP_SCORE]-[SCORE] 🎉 [LINK]",
+        "LOSS ALERT: [OPP] [OPP_SCORE], [TEAM] [SCORE]. [LINK]",
+        "🚨 [TEAM] DEFEATED 🚨 [OPP_SCORE]-[SCORE]. [LINK]",
+        "Another one bites the dust: [TEAM] [OPP_SCORE]-[SCORE]. [LINK]",
+        "[TEAM] GOES DOWN [OPP_SCORE]-[SCORE]. [LINK]",
+        "CONFIRMED: [TEAM] lost to [OPP] [OPP_SCORE]-[SCORE]. [LINK]"
       ],
       Toxic: [
-        "YEP! [SCORE]-[OPP_SCORE]. [TEAM] BLEW IT. 📉🤡 [LINK]",
-        "LMAOOO [TEAM] really lost [SCORE]-[OPP_SCORE] 💀 [LINK]",
-        "Embarrassing. [TEAM] got smoked [SCORE]-[OPP_SCORE]. 😂 [LINK]",
-        "[TEAM] = 🗑️. Lost [SCORE]-[OPP_SCORE]. [LINK]",
-        "How did [TEAM] manage to lose [SCORE]-[OPP_SCORE]? 🤦 [LINK]",
-        "Another L for [TEAM]. [SCORE]-[OPP_SCORE]. Yikes. 💩 [LINK]",
-        "[TEAM] got absolutely cooked. [SCORE]-[OPP_SCORE]. 🔥😭 [LINK]",
-        "[TEAM] woke up and chose LOSING today. [SCORE]-[OPP_SCORE]. 😭 [LINK]",
-        "Down HORRENDOUS: [TEAM] [SCORE]-[OPP_SCORE] 💀💀💀 [LINK]",
-        "[TEAM] folded like a lawn chair. [SCORE]-[OPP_SCORE]. 🪑 [LINK]",
-        "Couldn't happen to a nicer team 🙃 [TEAM] [SCORE]-[OPP_SCORE] [LINK]",
-        "[TEAM] taking Ls like it's their job. [SCORE]-[OPP_SCORE]. 📉 [LINK]",
-        "GET WRECKED: [TEAM] [SCORE]-[OPP_SCORE] 🤡 [LINK]",
-        "[TEAM] got sent to the shadow realm. [SCORE]-[OPP_SCORE]. ☠️ [LINK]"
+        "YEP! [OPP_SCORE]-[SCORE]. [TEAM] BLEW IT. 📉🤡 [LINK]",
+        "LMAOOO [TEAM] really lost [OPP_SCORE]-[SCORE] 💀 [LINK]",
+        "Embarrassing. [TEAM] got smoked [OPP_SCORE]-[SCORE]. 😂 [LINK]",
+        "[TEAM] = 🗑️. Lost [OPP_SCORE]-[SCORE]. [LINK]",
+        "How did [TEAM] manage to lose [OPP_SCORE]-[SCORE]? 🤦 [LINK]",
+        "Another L for [TEAM]. [OPP_SCORE]-[SCORE]. Yikes. 💩 [LINK]",
+        "[TEAM] got absolutely cooked. [OPP_SCORE]-[SCORE]. 🔥😭 [LINK]",
+        "[TEAM] woke up and chose LOSING today. [OPP_SCORE]-[SCORE]. 😭 [LINK]",
+        "Down HORRENDOUS: [TEAM] [OPP_SCORE]-[SCORE] 💀💀💀 [LINK]",
+        "[TEAM] folded like a lawn chair. [OPP_SCORE]-[SCORE]. 🪑 [LINK]",
+        "Couldn't happen to a nicer team 🙃 [TEAM] [OPP_SCORE]-[SCORE] [LINK]",
+        "[TEAM] taking Ls like it's their job. [OPP_SCORE]-[SCORE]. 📉 [LINK]",
+        "GET WRECKED: [TEAM] [OPP_SCORE]-[SCORE] 🤡 [LINK]",
+        "[TEAM] got sent to the shadow realm. [OPP_SCORE]-[SCORE]. ☠️ [LINK]"
       ]
     };
     
@@ -890,10 +983,19 @@ function App() {
   };
 
   const doShare = async (txt, index) => {
-    // FIX: Use modern clipboard API with fallback
-    await copyToClipboard(txt);
-    setCopiedIndex(index); 
-    setTimeout(() => { setCopiedIndex(null); setShareModal(null); }, 1000);
+    try {
+      if (Capacitor.isNativePlatform()) {
+        const urlMatch = txt.match(/(https:\/\/\S+)/);
+        const url = urlMatch ? urlMatch[1] : undefined;
+        const textWithoutUrl = url ? txt.replace(url, "").trim() : txt;
+        await Share.share({ text: textWithoutUrl, url: url });
+      } else {
+        await copyToClipboard(txt);
+      }
+    } catch (e) {
+      console.log("Share dismissed or failed:", e);
+    }
+    setShareModal(null);
   };
 
   if (showOnboarding) return <Onboarding onComplete={() => { try { localStorage.setItem('tl_onboarded','true'); } catch(e) {} setShowOnboarding(false); setView('scoreboard'); }} />;
