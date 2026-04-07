@@ -272,7 +272,7 @@ function App() {
   });
 
   // FIX: Default leagues — NBA, NCAA (hoops), MLB on; NFL & CFB off
-  const [enabledLeagues, setEnabledLeagues] = useState({ NCAA: true, CFB: false, NBA: true, NFL: false, MLB: true });
+  const [enabledLeagues, setEnabledLeagues] = useState({ NCAA: false, CFB: false, NBA: true, NFL: false, MLB: true });
   const [hatedTeams, setHatedTeams] = useState(() => {
     try { return JSON.parse(localStorage.getItem('tl_hated_teams') || '[]'); } catch (e) { return []; }
   });
@@ -813,7 +813,7 @@ function App() {
         tagline: pickRandom(CELEBRATION_ONELINERS)
       });
       // Mark all new losses as notified
-      setNotifiedGames(prev => [...new Set([...prev, ...newLosses.map(g => g.gameId)])]);
+      setNotifiedGames(prev => ({ ...prev, ...Object.fromEntries(newLosses.filter(g => g != null).map(g => [g.gameId, Date.now()])) }));
     }
   // We intentionally only run this when gameResults changes.
   // notifiedGames is read but we don't want it as a dep (would cause loops).
