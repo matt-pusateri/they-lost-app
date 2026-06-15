@@ -6,7 +6,7 @@ import { Badge } from '@capawesome/capacitor-badge';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { Share } from '@capacitor/share';
 
-const APP_VERSION = "2.2.3";
+const APP_VERSION = "2.2.4";
 const DEBUG_MODE = false; 
 const API_BASE = 'https://us-central1-they-lost.cloudfunctions.net/registerToken';
 const APP_ICON = "https://ik.imagekit.io/ipi1yjzh9/theylost%20icon%20512.png";
@@ -25,6 +25,43 @@ const LEAGUE_NAMES: Record<string, string> = {
   MLB: 'MLB',
   WNBA: 'WNBA',
   PL: 'Premier League'
+};
+
+// Months (1-12) each league is considered "in season", including a lead-in
+// month before the season actually starts so toggles flip on ahead of time.
+const SEASON_MONTHS: Record<string, number[]> = {
+  NCAA: [10, 11, 12, 1, 2, 3, 4],       // college hoops: Oct lead-in - April (March Madness)
+  CFB: [8, 9, 10, 11, 12, 1],           // college football: Aug - January (championship)
+  NBA: [10, 11, 12, 1, 2, 3, 4, 5, 6],  // Oct lead-in - June (Finals)
+  NFL: [8, 9, 10, 11, 12, 1, 2],        // Aug lead-in - February (Super Bowl)
+  MLB: [3, 4, 5, 6, 7, 8, 9, 10, 11],   // March - November (World Series)
+  WNBA: [4, 5, 6, 7, 8, 9, 10],         // April lead-in - October (Finals)
+  PL: [7, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5] // July lead-in - May
+};
+
+const getSeasonalDefaults = (date = new Date()): Record<string, boolean> => {
+  const month = date.getMonth() + 1;
+  return Object.fromEntries(Object.keys(SEASON_MONTHS).map(l => [l, SEASON_MONTHS[l].includes(month)]));
+};
+
+// League toggles the user has explicitly set away from the current seasonal
+// default. Migrates one-time from the old sticky "tl_enabled_leagues" model.
+const getLeagueOverrides = (): Record<string, boolean> => {
+  try {
+    const stored = localStorage.getItem('tl_league_overrides');
+    if (stored !== null) return JSON.parse(stored);
+
+    const seasonal = getSeasonalDefaults();
+    const old = JSON.parse(localStorage.getItem('tl_enabled_leagues') || 'null');
+    const overrides: Record<string, boolean> = {};
+    if (old) {
+      Object.keys(seasonal).forEach(l => {
+        if (typeof old[l] === 'boolean' && old[l] !== seasonal[l]) overrides[l] = old[l];
+      });
+    }
+    localStorage.setItem('tl_league_overrides', JSON.stringify(overrides));
+    return overrides;
+  } catch (e) { return {}; }
 };
 
 const WAITING_GIFS = [
@@ -270,11 +307,9 @@ function App() {
   const [view, setView] = useState('scoreboard');
   const [activeLeague, setActiveLeague] = useState(() => {
     try {
-      const defaults = { NCAA: false, CFB: false, NBA: true, NFL: false, MLB: true, WNBA: true, PL: true };
-      const stored = localStorage.getItem('tl_enabled_leagues');
-      const leagues = stored ? { ...defaults, ...JSON.parse(stored) } : defaults;
-      return Object.keys(leagues).find(l => leagues[l]) || 'NBA';
-    } catch (e) { return 'NBA'; }
+      const leagues = { ...getSeasonalDefaults(), ...getLeagueOverrides() };
+      return Object.keys(leagues).find(l => leagues[l]) || 'MLB';
+    } catch (e) { return 'MLB'; }
   });
   const [activeTheme, setActiveTheme] = useState('professional');
   const [fcmToken, setFcmToken] = useState(null); 
@@ -290,10 +325,8 @@ function App() {
 
   const [enabledLeagues, setEnabledLeagues] = useState(() => {
     try {
-      const defaults = { NCAA: false, CFB: false, NBA: true, NFL: false, MLB: true, WNBA: true, PL: true };
-      const stored = localStorage.getItem('tl_enabled_leagues');
-      return stored ? { ...defaults, ...JSON.parse(stored) } : defaults;
-    } catch (e) { return { NCAA: false, CFB: false, NBA: true, NFL: false, MLB: true, WNBA: true, PL: true }; }
+      return { ...getSeasonalDefaults(), ...getLeagueOverrides() };
+    } catch (e) { return getSeasonalDefaults(); }
   });
   const [hatedTeams, setHatedTeams] = useState(() => {
     try { return JSON.parse(localStorage.getItem('tl_hated_teams') || '[]'); } catch (e) { return []; }
@@ -760,7 +793,14 @@ function App() {
   }, []); 
 
   useEffect(() => {
-    try { localStorage.setItem('tl_enabled_leagues', JSON.stringify(enabledLeagues)); } catch (e) {}
+    try {
+      const seasonal = getSeasonalDefaults();
+      const overrides: Record<string, boolean> = {};
+      Object.keys(enabledLeagues).forEach(l => {
+        if (enabledLeagues[l] !== seasonal[l]) overrides[l] = enabledLeagues[l];
+      });
+      localStorage.setItem('tl_league_overrides', JSON.stringify(overrides));
+    } catch (e) {}
     if (!enabledLeagues[activeLeague]) {
       const first = Object.keys(enabledLeagues).find(l => enabledLeagues[l]);
       if (first) setActiveLeague(first);
