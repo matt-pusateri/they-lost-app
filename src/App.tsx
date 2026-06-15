@@ -2,11 +2,12 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { Trophy, RefreshCw, PartyPopper, Settings, Target, Zap, LogOut, Check, Search, Bell, X, ToggleLeft, ToggleRight, History, Share2 } from 'lucide-react';
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { FirebaseMessaging } from '@capacitor-firebase/messaging';
+import { Badge } from '@capawesome/capacitor-badge';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { Share } from '@capacitor/share';
 
-const APP_VERSION = "2.1.4"; 
-const DEBUG_MODE = false; // Set to true to show test buttons and debug info in settings
+const APP_VERSION = "2.2.3";
+const DEBUG_MODE = false; 
 const API_BASE = 'https://us-central1-they-lost.cloudfunctions.net/registerToken';
 const APP_ICON = "https://ik.imagekit.io/ipi1yjzh9/theylost%20icon%20512.png";
 
@@ -14,6 +15,16 @@ const THEMES = {
   professional: { name: "Professional", bg: "bg-slate-100", text: "text-slate-900", header: "bg-blue-600 text-white shadow-md", card: "bg-white border-slate-200 shadow-sm rounded-2xl", accent: "text-blue-600", accentBg: "bg-blue-50", buttonPrimary: "bg-blue-900 text-white", buttonSecondary: "bg-slate-200 text-slate-700 hover:bg-slate-300", lossBanner: "bg-green-600 text-white" },
   midnight: { name: "Midnight", bg: "bg-slate-950", text: "text-slate-100", header: "bg-slate-900 text-white border-b border-slate-800", card: "bg-slate-900 border-slate-800 shadow-lg rounded-xl", accent: "text-indigo-400", accentBg: "bg-slate-800", buttonPrimary: "bg-indigo-600 text-white", buttonSecondary: "bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700", lossBanner: "bg-indigo-600 text-white" },
   playbook: { name: "Playbook", bg: "bg-emerald-50", text: "text-emerald-950", header: "bg-emerald-800 text-white border-b-4 border-emerald-600", card: "bg-white border-emerald-200 shadow-sm rounded-lg", accent: "text-emerald-700", accentBg: "bg-emerald-100", buttonPrimary: "bg-emerald-800 text-white", buttonSecondary: "bg-white text-emerald-800 border border-emerald-300 hover:bg-emerald-50", lossBanner: "bg-emerald-700 text-white" }
+};
+
+const LEAGUE_NAMES: Record<string, string> = {
+  NCAA: 'College Basketball',
+  CFB: 'College Football',
+  NBA: 'NBA',
+  NFL: 'NFL',
+  MLB: 'MLB',
+  WNBA: 'WNBA',
+  PL: 'Premier League'
 };
 
 const WAITING_GIFS = [
@@ -31,7 +42,9 @@ const RAW_TEAMS = {
   MLB: [['bal_mlb','Baltimore','Orioles','#DF4601','AL East'],['bos_mlb','Boston','Red Sox','#BD3039','AL East'],['nyy_mlb','NY Yankees','Yankees','#003087','AL East'],['tb_mlb','Tampa Bay','Rays','#092C5C','AL East'],['tor_mlb','Toronto','Blue Jays','#134A8E','AL East'],['cws_mlb','Chi White Sox','White Sox','#27251F','AL Central'],['cle_mlb','Cleveland','Guardians','#00385D','AL Central'],['det_mlb','Detroit','Tigers','#0C2340','AL Central'],['kc_mlb','Kansas City','Royals','#004687','AL Central'],['min_mlb','Minnesota','Twins','#002B5C','AL Central'],['hou_mlb','Houston','Astros','#002D62','AL West'],['laa_mlb','LA Angels','Angels','#BA0021','AL West'],['oak_mlb','Oakland','Athletics','#003831','AL West'],['sea_mlb','Seattle','Mariners','#0C2C56','AL West'],['tex_mlb','Texas','Rangers','#003278','AL West'],['atl_mlb','Atlanta','Braves','#13274F','NL East'],['mia_mlb','Miami','Marlins','#00A3E0','NL East'],['nym_mlb','NY Mets','Mets','#002D72','NL East'],['phi_mlb','Philadelphia','Phillies','#E81828','NL East'],['wsh_mlb','Washington','Nationals','#AB0003','NL East'],['chc_mlb','Chi Cubs','Cubs','#0E3386','NL Central'],['cin_mlb','Cincinnati','Reds','#C6011F','NL Central'],['mil_mlb','Milwaukee','Brewers','#12284B','NL Central'],['pit_mlb','Pittsburgh','Pirates','#FDB827','NL Central'],['stl_mlb','St. Louis','Cardinals','#C41E3A','NL Central'],['ari_mlb','Arizona','Diamondbacks','#A71930','NL West'],['col_mlb','Colorado','Rockies','#333366','NL West'],['lad_mlb','LA Dodgers','Dodgers','#005A9C','NL West'],['sd_mlb','San Diego','Padres','#2F241D','NL West'],['sf_mlb','San Francisco','Giants','#FD5A1E','NL West']],
   NFL: [['ari_nfl','Arizona','Cardinals','#97233F','NFC West'],['atl_nfl','Atlanta','Falcons','#a71930','NFC South'],['bal_nfl','Baltimore','Ravens','#241773','AFC North'],['buf_nfl','Buffalo','Bills','#00338D','AFC East'],['car_nfl','Carolina','Panthers','#0085CA','NFC South'],['chi_nfl','Chicago','Bears','#0B162A','NFC North'],['cin_nfl','Cincinnati','Bengals','#fb4f14','AFC North'],['cle_nfl','Cleveland','Browns','#311D00','AFC North'],['dal_nfl','Dallas','Cowboys','#003594','NFC East'],['den_nfl','Denver','Broncos','#FB4F14','AFC West'],['det_nfl','Detroit','Lions','#0076b6','NFC North'],['gb_nfl','Green Bay','Packers','#203731','NFC North'],['hou_nfl','Houston','Texans','#03202f','AFC South'],['ind_nfl','Indianapolis','Colts','#002C5F','AFC South'],['jax_nfl','Jacksonville','Jaguars','#101820','AFC South'],['kc_nfl','Kansas City','Chiefs','#E31837','AFC West'],['lv_nfl','Las Vegas','Raiders','#000000','AFC West'],['lac_nfl','LA Chargers','Chargers','#0080C6','AFC West'],['lar_nfl','LA Rams','Rams','#003594','NFC West'],['mia_nfl','Miami','Dolphins','#008E97','AFC East'],['min_nfl','Minnesota','Vikings','#4F2683','NFC North'],['ne_nfl','New England','Patriots','#002244','AFC East'],['no_nfl','New Orleans','Saints','#D3BC8D','NFC South'],['nyg_nfl','NY Giants','Giants','#0B2265','NFC East'],['nyj_nfl','NY Jets','Jets','#125740','AFC East'],['phi_nfl','Philadelphia','Eagles','#004C54','NFC East'],['pit_nfl','Pittsburgh','Steelers','#FFB612','AFC North'],['sf_nfl','San Francisco','49ers','#AA0000','NFC West'],['sea_nfl','Seattle','Seahawks','#002244','NFC West'],['tb_nfl','Tampa Bay','Buccaneers','#D50A0A','NFC South'],['ten_nfl','Tennessee','Titans','#0C2340','AFC South'],['wsh_nfl','Washington','Commanders','#5a1414','NFC East']],
   NCAA: [['unc','North Carolina','Tar Heels','#4B9CD3','ACC'],['duke','Duke','Blue Devils','#003087','ACC'],['uva','Virginia','Cavaliers','#232D4B','ACC'],['vtech','Virginia Tech','Hokies','#630031','ACC'],['mia','Miami','Hurricanes','#F47321','ACC'],['ncst','NC State','Wolfpack','#CC0000','ACC'],['lou','Louisville','Cardinals','#C90031','ACC'],['nd','Notre Dame','Fighting Irish','#0C2340','ACC'],['fsu','Florida St','Seminoles','#782F40','ACC'],['syr','Syracuse','Orange','#F76900','ACC'],['bc','Boston College','Eagles','#98002E','ACC'],['msu','Michigan St','Spartans','#18453B','Big Ten'],['mich','Michigan','Wolverines','#00274C','Big Ten'],['osu','Ohio State','Buckeyes','#BB0000','Big Ten'],['ill','Illinois','Illini','#E84A27','Big Ten'],['pur','Purdue','Boilermakers','#CEB888','Big Ten'],['iu','Indiana','Hoosiers','#990000','Big Ten'],['wis','Wisconsin','Badgers','#C5050C','Big Ten'],['iowa','Iowa','Hawkeyes','#FFCD00','Big Ten'],['umd','Maryland','Terrapins','#E03A3E','Big Ten'],['rut','Rutgers','Scarlet Knights','#CC0033','Big Ten'],['nw','Northwestern','Wildcats','#4E2A84','Big Ten'],['nebr','Nebraska','Cornhuskers','#E41C38','Big Ten'],['uky','Kentucky','Wildcats','#0033A0','SEC'],['ala','Alabama','Crimson Tide','#9E1B32','SEC'],['aub','Auburn','Tigers','#0C2340','SEC'],['tenn','Tennessee','Volunteers','#FF8200','SEC'],['fla','Florida','Gators','#0021A5','SEC'],['ark','Arkansas','Razorbacks','#9D2235','SEC'],['lsu_bb','LSU','Tigers','#461D7C','SEC'],['miz_bb','Missouri','Tigers','#F1B82D','SEC'],['sc_bb','South Carolina','Gamecocks','#73000A','SEC'],['uga_bb','Georgia','Bulldogs','#BA0C2F','SEC'],['ole_bb','Ole Miss','Rebels','#CE1126','SEC'],['msst_bb','Miss State','Bulldogs','#660000','SEC'],['tam_bb','Texas A&M','Aggies','#500000','SEC'],['van_bb','Vanderbilt','Commodores','#000000','SEC'],['tex','Texas','Longhorns','#BF5700','SEC'],['okl_bb','Oklahoma','Sooners','#841617','SEC'],['ku','Kansas','Jayhawks','#0051BA','Big 12'],['bay','Baylor','Bears','#154734','Big 12'],['hou','Houston','Cougars','#C8102E','Big 12'],['isu','Iowa State','Cyclones','#C8102E','Big 12'],['textech','Texas Tech','Red Raiders','#CC0000','Big 12'],['conn','UConn','Huskies','#000E2F','Big East'],['nova','Villanova','Wildcats','#00205B','Big East'],['marq','Marquette','Golden Eagles','#003366','Big East'],['stj',"St. John's",'Red Storm','#BA0C2F','Big East'],['gonz','Gonzaga','Bulldogs','#041E42','WCC'],['ucla','UCLA','Bruins','#2D68C4','Pac-12'],['usc_bb','USC','Trojans','#990000','Pac-12'],['ari','Arizona','Wildcats','#CC0033','Pac-12'],['asu','Arizona St','Sun Devils','#8C1D40','Pac-12'],['sdsu','San Diego St','Aztecs','#A6192E','MWC'],['mem','Memphis','Tigers','#0033A0','AAC'],['gtown','Georgetown','Hoyas','#041E42','Big East'],['psu','Penn State','Nittany Lions','#041E42','Big Ten'],['minn','Minnesota','Golden Gophers','#7A0019','Big Ten'],['ore','Oregon','Ducks','#154733','Big Ten'],['wash','Washington','Huskies','#4B2E83','Big Ten'],['crei','Creighton','Bluejays','#0055A2','Big East'],['prov','Providence','Friars','#000000','Big East'],['hall','Seton Hall','Pirates','#004488','Big East'],['xav','Xavier','Musketeers','#0C2340','Big East'],['but','Butler','Bulldogs','#003162','Big East'],['dep','DePaul','Blue Demons','#0055A2','Big East'],['ksu','Kansas St','Wildcats','#512888','Big 12'],['okst','Oklahoma St','Cowboys','#FF7300','Big 12'],['tcu','TCU','Horned Frogs','#4D1979','Big 12'],['wvu','West Virginia','Mountaineers','#002855','Big 12'],['byu','BYU','Cougars','#002E5D','Big 12'],['cin','Cincinnati','Bearcats','#E00122','Big 12'],['ucf','UCF','Knights','#BA9B37','Big 12'],['colo','Colorado','Buffaloes','#CFB87C','Big 12'],['utah','Utah','Utes','#CC0000','Big 12'],['clem','Clemson','Tigers','#F56600','ACC'],['gt','Georgia Tech','Yellow Jackets','#B3A369','ACC'],['pitt','Pittsburgh','Panthers','#003594','ACC'],['wake','Wake Forest','Demon Deacons','#9E7E38','ACC'],['smu','SMU','Mustangs','#0033A0','ACC'],['cal','Cal','Golden Bears','#003262','ACC'],['stan','Stanford','Cardinal','#8C1515','ACC']],
-  CFB: [['ala_fb','Alabama','Crimson Tide','#9E1B32','SEC'],['uga','Georgia','Bulldogs','#BA0C2F','SEC'],['tex_fb','Texas','Longhorns','#BF5700','SEC'],['lsu','LSU','Tigers','#461D7C','SEC'],['tenn_fb','Tennessee','Volunteers','#FF8200','SEC'],['ole','Ole Miss','Rebels','#CE1126','SEC'],['miz','Missouri','Tigers','#F1B82D','SEC'],['okl','Oklahoma','Sooners','#841617','SEC'],['fla_fb','Florida','Gators','#0021A5','SEC'],['aub_fb','Auburn','Tigers','#0C2340','SEC'],['tam','Texas A&M','Aggies','#500000','SEC'],['ark_fb','Arkansas','Razorbacks','#9D2235','SEC'],['uky_fb','Kentucky','Wildcats','#0033A0','SEC'],['sc','South Carolina','Gamecocks','#73000A','SEC'],['van','Vanderbilt','Commodores','#000000','SEC'],['msst','Miss State','Bulldogs','#660000','SEC'],['mich_fb','Michigan','Wolverines','#00274C','Big Ten'],['osu_fb','Ohio State','Buckeyes','#BB0000','Big Ten'],['psu','Penn State','Nittany Lions','#041E42','Big Ten'],['ore','Oregon','Ducks','#154733','Big Ten'],['wash','Washington','Huskies','#4B2E83','Big Ten'],['usc_fb','USC','Trojans','#990000','Big Ten'],['ucla_fb','UCLA','Bruins','#2D68C4','Big Ten'],['wis_fb','Wisconsin','Badgers','#C5050C','Big Ten'],['iowa','Iowa','Hawkeyes','#FFCD00','Big Ten'],['neb','Nebraska','Cornhuskers','#E41C38','Big Ten'],['msu_fb','Michigan St','Spartans','#18453B','Big Ten'],['minn_fb','Minnesota','Gophers','#7A0019','Big Ten'],['ill_fb','Illinois','Illini','#E84A27','Big Ten'],['pur_fb','Purdue','Boilermakers','#CEB888','Big Ten'],['umd_fb','Maryland','Terrapins','#E03A3E','Big Ten'],['rut','Rutgers','Scarlet Knights','#CC0033','Big Ten'],['ind_fb','Indiana','Hoosiers','#990000','Big Ten'],['nw','Northwestern','Wildcats','#4E2A84','Big Ten'],['fsu_fb','Florida St','Seminoles','#782F40','ACC'],['clem_fb','Clemson','Tigers','#F56600','ACC'],['mia_fb','Miami','Hurricanes','#F47321','ACC'],['unc_fb','North Carolina','Tar Heels','#99badd','ACC'],['ncst_fb','NC State','Wolfpack','#CC0000','ACC'],['duke_fb','Duke','Blue Devils','#003087','ACC'],['vt','Virginia Tech','Hokies','#630031','ACC'],['uva_fb','Virginia','Cavaliers','#232D4B','ACC'],['lou_fb','Louisville','Cardinals','#C90031','ACC'],['pitt','Pittsburgh','Panthers','#003594','ACC'],['syr_fb','Syracuse','Orange','#F76900','ACC'],['gt','Georgia Tech','Yellow Jackets','#B3A369','ACC'],['bc','Boston College','Eagles','#98002E','ACC'],['wake_fb','Wake Forest','Demon Deacons','#9E7E38','ACC'],['cal','Cal','Golden Bears','#003262','ACC'],['stan','Stanford','Cardinal','#8C1515','ACC'],['smu','SMU','Mustangs','#0033A0','ACC'],['okst','Oklahoma St','Cowboys','#FF7300','Big 12'],['ksu','Kansas St','Wildcats','#512888','Big 12'],['ku_fb','Kansas','Jayhawks','#0051BA','Big 12'],['isu_fb','Iowa State','Cyclones','#C8102E','Big 12'],['utah','Utah','Utes','#CC0000','Big 12'],['ari_fb','Arizona','Wildcats','#CC0033','Big 12'],['asu','Arizona St','Sun Devils','#8C1D40','Big 12'],['colo','Colorado','Buffaloes','#CFB87C','Big 12'],['byu','BYU','Cougars','#002E5D','Big 12'],['tcu','TCU','Horned Frogs','#4D1979','Big 19'],['bay_fb','Baylor','Bears','#154734','Big 12'],['tt','Texas Tech','Red Raiders','#CC0000','Big 12'],['wvu','West Virginia','Mountaineers','#002855','Big 12'],['ucf','UCF','Knights','#BA9B37','Big 12'],['cin_fb','Cincinnati','Bearcats','#E00122','Big 12'],['hou_fb','Houston','Cougars','#C8102E','Big 12'],['nd','Notre Dame','Fighting Irish','#0C2340','Ind'],['orst','Oregon St','Beavers','#DC4405','Pac-12'],['wsu','Wash State','Cougars','#981E32','Pac-12']]
+  CFB: [['ala_fb','Alabama','Crimson Tide','#9E1B32','SEC'],['uga','Georgia','Bulldogs','#BA0C2F','SEC'],['tex_fb','Texas','Longhorns','#BF5700','SEC'],['lsu','LSU','Tigers','#461D7C','SEC'],['tenn_fb','Tennessee','Volunteers','#FF8200','SEC'],['ole','Ole Miss','Rebels','#CE1126','SEC'],['miz','Missouri','Tigers','#F1B82D','SEC'],['okl','Oklahoma','Sooners','#841617','SEC'],['fla_fb','Florida','Gators','#0021A5','SEC'],['aub_fb','Auburn','Tigers','#0C2340','SEC'],['tam','Texas A&M','Aggies','#500000','SEC'],['ark_fb','Arkansas','Razorbacks','#9D2235','SEC'],['uky_fb','Kentucky','Wildcats','#0033A0','SEC'],['sc','South Carolina','Gamecocks','#73000A','SEC'],['van','Vanderbilt','Commodores','#000000','SEC'],['msst','Miss State','Bulldogs','#660000','SEC'],['mich_fb','Michigan','Wolverines','#00274C','Big Ten'],['osu_fb','Ohio State','Buckeyes','#BB0000','Big Ten'],['psu','Penn State','Nittany Lions','#041E42','Big Ten'],['ore','Oregon','Ducks','#154733','Big Ten'],['wash','Washington','Huskies','#4B2E83','Big Ten'],['usc_fb','USC','Trojans','#990000','Big Ten'],['ucla_fb','UCLA','Bruins','#2D68C4','Big Ten'],['wis_fb','Wisconsin','Badgers','#C5050C','Big Ten'],['iowa','Iowa','Hawkeyes','#FFCD00','Big Ten'],['neb','Nebraska','Cornhuskers','#E41C38','Big Ten'],['msu_fb','Michigan St','Spartans','#18453B','Big Ten'],['minn_fb','Minnesota','Gophers','#7A0019','Big Ten'],['ill_fb','Illinois','Illini','#E84A27','Big Ten'],['pur_fb','Purdue','Boilermakers','#CEB888','Big Ten'],['umd_fb','Maryland','Terrapins','#E03A3E','Big Ten'],['rut','Rutgers','Scarlet Knights','#CC0033','Big Ten'],['ind_fb','Indiana','Hoosiers','#990000','Big Ten'],['nw','Northwestern','Wildcats','#4E2A84','Big Ten'],['fsu_fb','Florida St','Seminoles','#782F40','ACC'],['clem_fb','Clemson','Tigers','#F56600','ACC'],['mia_fb','Miami','Hurricanes','#F47321','ACC'],['unc_fb','North Carolina','Tar Heels','#99badd','ACC'],['ncst_fb','NC State','Wolfpack','#CC0000','ACC'],['duke_fb','Duke','Blue Devils','#003087','ACC'],['vt','Virginia Tech','Hokies','#630031','ACC'],['uva_fb','Virginia','Cavaliers','#232D4B','ACC'],['lou_fb','Louisville','Cardinals','#C90031','ACC'],['pitt','Pittsburgh','Panthers','#003594','ACC'],['syr_fb','Syracuse','Orange','#F76900','ACC'],['gt','Georgia Tech','Yellow Jackets','#B3A369','ACC'],['bc','Boston College','Eagles','#98002E','ACC'],['wake_fb','Wake Forest','Demon Deacons','#9E7E38','ACC'],['cal','Cal','Golden Bears','#003262','ACC'],['stan','Stanford','Cardinal','#8C1515','ACC'],['smu','SMU','Mustangs','#0033A0','ACC'],['okst','Oklahoma St','Cowboys','#FF7300','Big 12'],['ksu','Kansas St','Wildcats','#512888','Big 12'],['ku_fb','Kansas','Jayhawks','#0051BA','Big 12'],['isu_fb','Iowa State','Cyclones','#C8102E','Big 12'],['utah','Utah','Utes','#CC0000','Big 12'],['ari_fb','Arizona','Wildcats','#CC0033','Big 12'],['asu','Arizona St','Sun Devils','#8C1D40','Big 12'],['colo','Colorado','Buffaloes','#CFB87C','Big 12'],['byu','BYU','Cougars','#002E5D','Big 12'],['tcu','TCU','Horned Frogs','#4D1979','Big 19'],['bay_fb','Baylor','Bears','#154734','Big 12'],['tt','Texas Tech','Red Raiders','#CC0000','Big 12'],['wvu','West Virginia','Mountaineers','#002855','Big 12'],['ucf','UCF','Knights','#BA9B37','Big 12'],['cin_fb','Cincinnati','Bearcats','#E00122','Big 12'],['hou_fb','Houston','Cougars','#C8102E','Big 12'],['nd','Notre Dame','Fighting Irish','#0C2340','Ind'],['orst','Oregon St','Beavers','#DC4405','Pac-12'],['wsu','Wash State','Cougars','#981E32','Pac-12']],
+  WNBA: [['atl_wnba','Atlanta','Dream','#C8102E','East'],['chi_wnba','Chicago','Sky','#418FDE','East'],['conn_wnba','Connecticut','Sun','#E03A3E','East'],['dal_wnba','Dallas','Wings','#C4D600','West'],['ind_wnba','Indiana','Fever','#E03A3E','East'],['lv_wnba','Las Vegas','Aces','#000000','West'],['la_wnba','Los Angeles','Sparks','#702F8A','West'],['min_wnba','Minnesota','Lynx','#266092','West'],['ny_wnba','New York','Liberty','#86CEBC','East'],['phx_wnba','Phoenix','Mercury','#201747','West'],['sea_wnba','Seattle','Storm','#2C5234','West'],['wsh_wnba','Washington','Mystics','#E03A3E','East'],['gsv_wnba','Golden State','Valkyries','#1D428A','West']],
+  PL: [['ars_pl','Arsenal','Gunners','#EF0107','Premier League'],['avl_pl','Aston Villa','Villans','#95BFE5','Premier League'],['bou_pl','Bournemouth','Cherries','#DA291C','Premier League'],['bre_pl','Brentford','Bees','#E30613','Premier League'],['bha_pl','Brighton','Seagulls','#0057B8','Premier League'],['che_pl','Chelsea','Blues','#034694','Premier League'],['cry_pl','Crystal Palace','Eagles','#1B458F','Premier League'],['eve_pl','Everton','Toffees','#003399','Premier League'],['ful_pl','Fulham','Cottagers','#CC0000','Premier League'],['ips_pl','Ipswich','Tractor Boys','#3A64A3','Premier League'],['lei_pl','Leicester','Foxes','#003090','Premier League'],['liv_pl','Liverpool','Reds','#C8102E','Premier League'],['mci_pl','Man City','Citizens','#6CABDD','Premier League'],['mun_pl','Man United','Red Devils','#DA291C','Premier League'],['new_pl','Newcastle','Magpies','#241F20','Premier League'],['nfo_pl','Nottm Forest','Reds','#DD0000','Premier League'],['sou_pl','Southampton','Saints','#D71920','Premier League'],['tot_pl','Spurs','Lilywhites','#132257','Premier League'],['whu_pl','West Ham','Hammers','#7A263A','Premier League'],['wol_pl','Wolves','Wanderers','#FDB913','Premier League'],['lds_pl','Leeds','United','#1D4289','Premier League']]
 };
 
 const ALL_TEAMS_DATA = Object.entries(RAW_TEAMS).flatMap(([league, teams]) => 
@@ -137,10 +150,7 @@ const copyToClipboard = async (text) => {
       await navigator.clipboard.writeText(text);
       return;
     }
-  } catch (e) {
-    // fallback below
-  }
-  // Fallback for older WebViews
+  } catch (e) {}
   const textArea = document.createElement("textarea");
   textArea.value = text;
   textArea.style.position = "fixed";
@@ -258,7 +268,14 @@ function Onboarding({ onComplete }) {
 
 function App() {
   const [view, setView] = useState('scoreboard');
-  const [activeLeague, setActiveLeague] = useState('NCAA');
+  const [activeLeague, setActiveLeague] = useState(() => {
+    try {
+      const defaults = { NCAA: false, CFB: false, NBA: true, NFL: false, MLB: true, WNBA: true, PL: true };
+      const stored = localStorage.getItem('tl_enabled_leagues');
+      const leagues = stored ? { ...defaults, ...JSON.parse(stored) } : defaults;
+      return Object.keys(leagues).find(l => leagues[l]) || 'NBA';
+    } catch (e) { return 'NBA'; }
+  });
   const [activeTheme, setActiveTheme] = useState('professional');
   const [fcmToken, setFcmToken] = useState(null); 
   const [syncStatus, setSyncStatus] = useState('Idle');
@@ -271,8 +288,13 @@ function App() {
     try { return localStorage.getItem('tl_onboarded') !== 'true'; } catch (e) { return true; }
   });
 
-  // FIX: Default leagues — NBA, NCAA (hoops), MLB on; NFL & CFB off
-  const [enabledLeagues, setEnabledLeagues] = useState({ NCAA: false, CFB: false, NBA: true, NFL: false, MLB: true });
+  const [enabledLeagues, setEnabledLeagues] = useState(() => {
+    try {
+      const defaults = { NCAA: false, CFB: false, NBA: true, NFL: false, MLB: true, WNBA: true, PL: true };
+      const stored = localStorage.getItem('tl_enabled_leagues');
+      return stored ? { ...defaults, ...JSON.parse(stored) } : defaults;
+    } catch (e) { return { NCAA: false, CFB: false, NBA: true, NFL: false, MLB: true, WNBA: true, PL: true }; }
+  });
   const [hatedTeams, setHatedTeams] = useState(() => {
     try { return JSON.parse(localStorage.getItem('tl_hated_teams') || '[]'); } catch (e) { return []; }
   });
@@ -291,12 +313,10 @@ function App() {
     try {
       const stored = JSON.parse(localStorage.getItem('tl_notified_games') || '{}');
       const cutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
-      // Migrate from old array-of-strings format
       if (Array.isArray(stored)) {
         const now = Date.now();
         return Object.fromEntries(stored.map(id => [id, now]));
       }
-      // Prune entries older than 3 days
       return Object.fromEntries(Object.entries(stored).filter(([, ts]) => (ts as number) > cutoff));
     } catch (e) { return {}; }
   });
@@ -307,84 +327,95 @@ function App() {
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(false);
   const [showCelebration, setShowCelebration] = useState(false);
+  const [celebrationStories, setCelebrationStories] = useState<any>(null);
+  const [storyIndex, setStoryIndex] = useState(0);
+  const [showStories, setShowStories] = useState(false);
   const [debugMsg, setDebugMsg] = useState('Init...');
 
-  // FIX: Ref to track current enabledLeagues for use in callbacks/effects without stale closures
+  const [quietHoursEnabled, setQuietHoursEnabled] = useState(() => {
+    try { return localStorage.getItem('tl_quiet_hours_enabled') === 'true'; } catch (e) { return false; }
+  });
+  const [quietHoursStart, setQuietHoursStart] = useState(() => {
+    try { return localStorage.getItem('tl_quiet_hours_start') || '22:00'; } catch (e) { return '22:00'; }
+  });
+  const [quietHoursEnd, setQuietHoursEnd] = useState(() => {
+    try { return localStorage.getItem('tl_quiet_hours_end') || '08:00'; } catch (e) { return '08:00'; }
+  });
+
+  const quietHoursEnabledRef = useRef(quietHoursEnabled);
+  const quietHoursStartRef = useRef(quietHoursStart);
+  const quietHoursEndRef = useRef(quietHoursEnd);
+
   const enabledLeaguesRef = useRef(enabledLeagues);
   useEffect(() => { enabledLeaguesRef.current = enabledLeagues; }, [enabledLeagues]);
 
-  // FIX: Ref to track fcmToken for listener callbacks
   const fcmTokenRef = useRef(fcmToken);
   useEffect(() => { fcmTokenRef.current = fcmToken; }, [fcmToken]);
 
-  // FIX: Ref to track hatedTeams for listener callbacks
   const hatedTeamsRef = useRef(hatedTeams);
   useEffect(() => { hatedTeamsRef.current = hatedTeams; }, [hatedTeams]);
 
-  // FIX: Track push listener cleanup handles
+  useEffect(() => {
+    quietHoursEnabledRef.current = quietHoursEnabled;
+    try { localStorage.setItem('tl_quiet_hours_enabled', String(quietHoursEnabled)); } catch (e) {}
+  }, [quietHoursEnabled]);
+  useEffect(() => {
+    quietHoursStartRef.current = quietHoursStart;
+    try { localStorage.setItem('tl_quiet_hours_start', quietHoursStart); } catch (e) {}
+  }, [quietHoursStart]);
+  useEffect(() => {
+    quietHoursEndRef.current = quietHoursEnd;
+    try { localStorage.setItem('tl_quiet_hours_end', quietHoursEnd); } catch (e) {}
+  }, [quietHoursEnd]);
+
   const pushListenersRef = useRef([]);
-
-  // Ref to access current gameResults from notification tap handlers
+  const touchStartXRef = useRef(null);
   const gameResultsRef = useRef([]);
-
-  // Stores notification body when tapped, so we can match to a game once results load
+  
+  // Now stores the payload object {body, gameId}
   const pendingNotificationRef = useRef(null);
 
-  // Track tap listener handles separately — these register immediately, not on delay
   const tapListenersRef = useRef([]);
-
-  // Handle a notification tap — dismiss current celebration, store body, refresh scores
-  // Wrapped in a ref so the early-mount listener always calls the latest version
   const handleNotificationTapRef = useRef(null);
-  handleNotificationTapRef.current = (body) => {
-    if (!body) return;
-    console.log("👆 Notification tapped with body:", body);
+
+  handleNotificationTapRef.current = (payload) => {
+    if (!payload || !payload.body) return;
+    console.log("👆 Notification tapped with payload:", payload);
     
-    // Dismiss any celebration currently on screen
     setCelebration(null);
     setShowCelebration(false);
     
-    // Try to match immediately if we have game results
-    const matched = showCelebrationFromNotification(body);
+    const matched = showCelebrationFromNotification(payload);
     if (!matched) {
-      // Game results may not be loaded yet — store for later matching
-      pendingNotificationRef.current = body;
-      // Switch to scoreboard view so the celebration shows when it matches
+      pendingNotificationRef.current = payload;
       setView('scoreboard');
       checkLiveScores(false);
     }
   };
 
-  // Register notification TAP listeners IMMEDIATELY on mount — no delay.
-  // These must be ready before the app finishes loading because the user
-  // may have cold-launched the app by tapping a notification.
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
 
     const registerTapListeners = async () => {
       try {
-        // Clean up any previous tap listeners
         for (const handle of tapListenersRef.current) {
           try { await handle.remove(); } catch (_) {}
         }
         tapListenersRef.current = [];
 
-        // Listen for background/quit push notification taps (FCM)
         const t1 = await FirebaseMessaging.addListener('notificationActionPerformed', (event) => {
-          console.log("👆 FCM notificationActionPerformed:", event);
           const body = event.notification?.body || event.notification?.data?.body || "";
-          handleNotificationTapRef.current?.(body);
+          const gameId = event.notification?.data?.gameId || event.notification?.data?.gId; 
+          handleNotificationTapRef.current?.({ body, gameId });
         });
 
-        // Listen for local notification taps (foreground-scheduled)
         const t2 = await LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
-          console.log("👆 Local notification tapped:", event);
           const body = event.notification?.extra?.notificationBody || event.notification?.body || "";
-          handleNotificationTapRef.current?.(body);
+          const gameId = event.notification?.extra?.gameId;
+          handleNotificationTapRef.current?.({ body, gameId });
         });
 
         tapListenersRef.current = [t1, t2];
-        console.log("✅ Tap listeners registered");
       } catch (e) {
         console.error("Failed to register tap listeners:", e);
       }
@@ -398,38 +429,46 @@ function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Try to match a notification body to a current game result and show celebration
-  const showCelebrationFromNotification = (body) => {
-    if (!body) return false;
-    const bodyLower = body.toLowerCase();
+  const showCelebrationFromNotification = (payload) => {
+    if (!payload) return false;
+    const { body, gameId } = payload;
+    const bodyLower = (body || "").toLowerCase();
     const results = gameResultsRef.current;
     
-    // Score each LOST game by how well it matches the notification body
-    // Mascot matches are more specific than city names (e.g., "Celtics" vs "Boston")
     let bestMatch = null;
-    let bestScore = 0;
     
-    results.forEach(g => {
-      if (g.status !== 'LOST') return;
-      let score = 0;
-      const teamName = (g.team.name || '').toLowerCase();
-      const mascot = (g.team.mascot || '').toLowerCase();
-      const oppName = (g.opponentTeam.name || '').toLowerCase();
-      const oppMascot = (g.opponentTeam.mascot || '').toLowerCase();
-      
-      // Mascot is the most specific identifier
-      if (mascot && bodyLower.includes(mascot)) score += 10;
-      // City/team name is less specific (e.g., "Boston" could be Red Sox or Celtics)
-      if (teamName && bodyLower.includes(teamName)) score += 5;
-      // Opponent names appearing confirms the right game
-      if (oppMascot && bodyLower.includes(oppMascot)) score += 3;
-      if (oppName && bodyLower.includes(oppName)) score += 2;
-      
-      if (score > bestScore) {
-        bestScore = score;
-        bestMatch = g;
+    // Primary method: Match the exact gameId the Cloud Function sent us
+    if (gameId) {
+      bestMatch = results.find(g => g.gameId === String(gameId) && g.status === 'LOST');
+      if (!bestMatch) {
+          // If we have an ID but the API hasn't loaded it yet, DO NOT fallback. Wait for the API.
+          return false; 
       }
-    });
+    } else {
+      // Fallback (Only if gameId is totally missing): Fuzzy match
+      let bestScore = 0;
+      results.forEach(g => {
+        if (g.status !== 'LOST') return;
+        let score = 0;
+        const teamName = (g.team.name || '').toLowerCase();
+        const mascot = (g.team.mascot || '').toLowerCase();
+        
+        if (mascot && bodyLower.includes(mascot)) score += 10;
+        if (teamName && bodyLower.includes(teamName)) score += 5;
+        
+        // Heavily weight today's games to avoid matching yesterday's scores
+        const todayStr = new Date().toLocaleDateString('en-CA', {timeZone: "America/New_York"}).replace(/-/g, '');
+        const gameDateStr = new Date(g.gameDate).toLocaleDateString('en-CA', {timeZone: "America/New_York"}).replace(/-/g, '');
+        if (todayStr === gameDateStr) score += 15;
+        
+        if (score > bestScore) {
+          bestScore = score;
+          bestMatch = g;
+        }
+      });
+      
+      if (bestScore < 10) bestMatch = null;
+    }
     
     if (bestMatch) {
       setCelebration({
@@ -443,12 +482,10 @@ function App() {
     return false;
   };
 
-  // FIX: Stable random values — only re-roll on explicit refresh, not on every loading toggle
   const [randomSeed, setRandomSeed] = useState(0);
 
   const styles = THEMES[activeTheme];
 
-  // FIX: Stable random gif — re-rolls only when user explicitly triggers a refresh (randomSeed changes)
   const randomWaitingGif = useMemo(() => {
       return pickRandom(WAITING_GIFS);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -520,7 +557,6 @@ function App() {
     }
   };
 
-  // Track whether we've successfully received a token this session
   const tokenReceivedRef = useRef(false);
   const registerRetryCountRef = useRef(0);
   const MAX_REGISTER_RETRIES = 3;
@@ -541,9 +577,7 @@ function App() {
       
       try {
         await FirebaseMessaging.removeAllDeliveredNotifications();
-      } catch (e) {
-        console.warn("removeAllDelivered failed (non-fatal):", e);
-      }
+      } catch (e) {}
 
       let perm = await FirebaseMessaging.checkPermissions();
       if (perm.receive !== 'granted') perm = await FirebaseMessaging.requestPermissions();
@@ -555,29 +589,42 @@ function App() {
 
       setSyncStatus('Getting FCM Token...');
 
-      // Clean up previous listeners before adding new ones to prevent stacking
       for (const handle of pushListenersRef.current) {
         try { await handle.remove(); } catch (_) {}
       }
       pushListenersRef.current = [];
 
-      // Listen for foreground notifications — show as local notification with data attached
       const h1 = await FirebaseMessaging.addListener('notificationReceived', (notification) => {
          console.log("📬 Foreground notification:", notification);
+         if (quietHoursEnabledRef.current) {
+           const now = new Date();
+           const [startH, startM] = quietHoursStartRef.current.split(':').map(Number);
+           const [endH, endM] = quietHoursEndRef.current.split(':').map(Number);
+           const nowMins = now.getHours() * 60 + now.getMinutes();
+           const startMins = startH * 60 + startM;
+           const endMins = endH * 60 + endM;
+           const inQuietHours = startMins > endMins
+             ? nowMins >= startMins || nowMins < endMins
+             : nowMins >= startMins && nowMins < endMins;
+           if (inQuietHours) {
+             console.log("🔕 Quiet hours active — notification suppressed");
+             return;
+           }
+         }
          const title = notification.notification?.title || "THEY LOST!";
          const body = notification.notification?.body || "";
+         const gameId = notification.data?.gameId;
          LocalNotifications.schedule({
              notifications: [{
                  title,
                  body,
                  id: new Date().getTime(),
                  schedule: { at: new Date(Date.now() + 100) },
-                 extra: { notificationBody: body, notificationTitle: title }
+                 extra: { notificationBody: body, notificationTitle: title, gameId }
              }]
          });
       });
 
-      // Listen for token refreshes — FCM can rotate tokens
       const h2 = await FirebaseMessaging.addListener('tokenReceived', (event) => {
         console.log("🔄 FCM token refreshed:", event.token);
         setFcmToken(event.token);
@@ -585,8 +632,6 @@ function App() {
       });
 
       pushListenersRef.current = [h1, h2];
-
-      // Get FCM token directly — this is the key difference from the generic plugin
       await attemptGetToken();
 
     } catch (err) {
@@ -632,7 +677,8 @@ function App() {
         if (document.visibilityState === 'visible') {
             try {
                 if (Capacitor.isNativePlatform()) {
-                     await FirebaseMessaging.removeAllDeliveredNotifications();
+                    await FirebaseMessaging.removeAllDeliveredNotifications();
+                    await Badge.set({ count: 0 });
                 }
             } catch (e) {
                 console.error("Error clearing badges:", e);
@@ -641,18 +687,18 @@ function App() {
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
     if (Capacitor.isNativePlatform()) {
-         FirebaseMessaging.removeAllDeliveredNotifications().catch(console.error);
+        FirebaseMessaging.removeAllDeliveredNotifications().catch(console.error);
+        Badge.set({ count: 0 }).catch(console.error);
     }
     return () => {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 
-  // FIX: Use useCallback for checkLiveScores so it reads current enabledLeagues from ref
   const checkLiveScores = useCallback(async (showLoader = true) => {
     if (showLoader) {
       setLoading(true);
-      setRandomSeed(prev => prev + 1); // re-roll random visuals on explicit refresh
+      setRandomSeed(prev => prev + 1); 
     }
     try {
       const now = new Date(new Date().toLocaleString("en-US", {timeZone: "America/New_York"}));
@@ -664,8 +710,9 @@ function App() {
 
       const ts = Date.now();
 
-      const fetchLeague = async (lg) => {
-        const path = {'NCAA':'basketball/mens-college-basketball','CFB':'football/college-football','NBA':'basketball/nba','NFL':'football/nfl','MLB':'baseball/mlb'}[lg];
+      const fetchLeague = async (lg: string) => {
+        const pathMap: Record<string, string> = {'NCAA':'basketball/mens-college-basketball','CFB':'football/college-football','NBA':'basketball/nba','NFL':'football/nfl','MLB':'baseball/mlb','WNBA':'basketball/wnba','PL':'soccer/eng.1'};
+        const path = pathMap[lg];
         if (!path) return [];
         
         const [res1, res2, res3] = await Promise.all([
@@ -692,7 +739,6 @@ function App() {
         return [...events1, ...events2, ...events3];
       };
 
-      // FIX: Read from ref so we always get the latest enabled leagues
       const currentLeagues = enabledLeaguesRef.current;
       const targets = Object.keys(currentLeagues).filter(l => currentLeagues[l]);
       const allRaw = (await Promise.all(targets.map(fetchLeague))).flat();
@@ -705,18 +751,25 @@ function App() {
         console.error(e); 
         setDebugMsg(`Err: ${e.message}`);
     } finally { setLoading(false); }
-  }, []); // no deps needed — reads from refs
+  }, []);
 
   useEffect(() => {
-    // Give the native bridge more time to fully initialize before hitting push APIs
     setTimeout(() => initNativeRegistration(), 1500);
     checkLiveScores();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); 
 
-  useEffect(() => { 
+  useEffect(() => {
+    try { localStorage.setItem('tl_enabled_leagues', JSON.stringify(enabledLeagues)); } catch (e) {}
+    if (!enabledLeagues[activeLeague]) {
+      const first = Object.keys(enabledLeagues).find(l => enabledLeagues[l]);
+      if (first) setActiveLeague(first);
+    }
+  }, [enabledLeagues]);
+
+  useEffect(() => {
     try {
-      localStorage.setItem('tl_hated_teams', JSON.stringify(hatedTeams)); 
+      localStorage.setItem('tl_hated_teams', JSON.stringify(hatedTeams));
       if (fcmToken) syncPreferencesWithServer(fcmToken, hatedTeams);
     } catch (e) {}
   }, [hatedTeams]);
@@ -736,10 +789,21 @@ function App() {
     }
   }, [celebration]);
 
-  // FIX: Pure computation in useMemo — no side effects
+  useEffect(() => {
+    if (celebrationStories) {
+        const timer = setTimeout(() => setShowStories(true), 50);
+        return () => clearTimeout(timer);
+    } else {
+        setShowStories(false);
+        setStoryIndex(0);
+    }
+  }, [celebrationStories]);
+
+  // FIX: Properly handle "Meteor Games" where both teams are hated, so the winner isn't displayed as the loser.
   const gameResults = useMemo(() => {
       return rawGameEvents.map(event => {
-        const h = event.competitions[0].competitors.find(c=>c.homeAway==='home'), a = event.competitions[0].competitors.find(c=>c.homeAway==='away');
+        const h = event.competitions[0].competitors.find(c=>c.homeAway==='home');
+        const a = event.competitions[0].competitors.find(c=>c.homeAway==='away');
         if(!h||!a) return null;
         
         const isHated = (tObj) => {
@@ -762,17 +826,38 @@ function App() {
         const hatedHome = isHated(h), hatedAway = isHated(a);
         if(!hatedHome && !hatedAway) return null;
         
-        let pRaw = hatedHome ? h : a, oRaw = hatedHome ? a : h;
-        const pA = pRaw.team.abbreviation.toLowerCase(), oA = oRaw.team.abbreviation.toLowerCase();
-        const hConf = ALL_TEAMS_DATA.find(t => t.league === event._league && t.id.startsWith(pA)) || { name: pRaw.team.location, mascot: pRaw.team.name, color: `#${pRaw.team.color}`, id: pRaw.team.abbreviation };
-        const oConf = ALL_TEAMS_DATA.find(t => t.league === event._league && t.id.startsWith(oA)) || { name: oRaw.team.location, mascot: oRaw.team.name, color: `#${oRaw.team.color}`, id: oRaw.team.abbreviation };
-
         const sH = Number(h.score) || 0, sA = Number(a.score) || 0;
         const isF = event.status.type.completed || event.status.type.state === 'post' || (event.status.type.shortDetail && event.status.type.shortDetail.toLowerCase().includes('final'));
 
-        let status = 'SCHEDULED';
-        if (event.status.type.state === 'in') status = 'PLAYING';
-        if (isF) status = ((hatedHome && sH < sA) || (hatedAway && sA < sH)) ? 'LOST' : 'WON';
+        let pRaw, oRaw, status = 'SCHEDULED';
+        
+        if (event.status.type.state === 'in') {
+            status = 'PLAYING';
+            pRaw = hatedHome ? h : a;
+            oRaw = hatedHome ? a : h;
+        } else if (isF) {
+            // Explicitly force the losing team into the primary display slot
+            if (hatedHome && sH < sA) {
+                status = 'LOST';
+                pRaw = h;
+                oRaw = a;
+            } else if (hatedAway && sA < sH) {
+                status = 'LOST';
+                pRaw = a;
+                oRaw = h;
+            } else {
+                status = 'WON';
+                pRaw = hatedHome ? h : a;
+                oRaw = hatedHome ? a : h;
+            }
+        } else {
+            pRaw = hatedHome ? h : a;
+            oRaw = hatedHome ? a : h;
+        }
+
+        const pA = pRaw.team.abbreviation.toLowerCase(), oA = oRaw.team.abbreviation.toLowerCase();
+        const hConf = ALL_TEAMS_DATA.find(t => t.league === event._league && t.id.startsWith(pA)) || { name: pRaw.team.location, mascot: pRaw.team.name, color: `#${pRaw.team.color}`, id: pRaw.team.abbreviation };
+        const oConf = ALL_TEAMS_DATA.find(t => t.league === event._league && t.id.startsWith(oA)) || { name: oRaw.team.location, mascot: oRaw.team.name, color: `#${oRaw.team.color}`, id: oRaw.team.abbreviation };
         
         return { 
           team: { ...hConf, score: Number(pRaw.score) || 0 }, 
@@ -782,48 +867,46 @@ function App() {
       }).filter(Boolean);
   }, [rawGameEvents, hatedTeams]);
 
-  // FIX: Side effects (celebration trigger) moved to useEffect reacting to gameResults
   useEffect(() => {
-    // Keep ref in sync for notification tap handlers
     gameResultsRef.current = gameResults;
 
-    // Collect all new (unnotified) losses
     const newLosses = gameResults.filter(
       g => g.status === 'LOST' && !notifiedGames[g.gameId]
     );
 
-    // If there's a pending notification tap, it takes priority over auto-celebration
     if (pendingNotificationRef.current && gameResults.length > 0) {
       const matched = showCelebrationFromNotification(pendingNotificationRef.current);
       if (matched) pendingNotificationRef.current = null;
-      // Mark ALL new losses as notified regardless, so they don't re-trigger later
       if (newLosses.length > 0) {
         setNotifiedGames(prev => ({ ...prev, ...Object.fromEntries((newLosses as any[]).map(g => [g.gameId, Date.now()])) }));
       }
-      return; // Skip auto-celebration — the tapped notification's game is showing
+      return; 
     }
 
-    // No pending notification — show auto-celebration for the most recent new loss
-    if (newLosses.length > 0) {
-      // Show celebration for the last new loss (most recently finished game)
-      const latestLoss = newLosses[newLosses.length - 1];
+    if (newLosses.length === 1) {
       setCelebration({
         gif: pickRandom(CELEBRATION_GIFS_LIST),
-        game: latestLoss,
+        game: newLosses[0],
         tagline: pickRandom(CELEBRATION_ONELINERS)
       });
-      // Mark all new losses as notified
+      setNotifiedGames(prev => ({ ...prev, ...Object.fromEntries((newLosses as any[]).map(g => [g.gameId, Date.now()])) }));
+    } else if (newLosses.length > 1) {
+      const sorted = ([...newLosses] as any[]).sort((a, b) => new Date(a.gameDate).getTime() - new Date(b.gameDate).getTime());
+      setCelebrationStories({
+        losses: sorted,
+        gifs: sorted.map(() => pickRandom(CELEBRATION_GIFS_LIST)),
+        taglines: sorted.map(() => pickRandom(CELEBRATION_ONELINERS))
+      });
       setNotifiedGames(prev => ({ ...prev, ...Object.fromEntries(newLosses.filter(g => g != null).map(g => [g.gameId, Date.now()])) }));
     }
-  // We intentionally only run this when gameResults changes.
-  // notifiedGames is read but we don't want it as a dep (would cause loops).
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameResults]);
 
   const displayResults = gameResults.filter(g => g.status === 'LOST');
 
   const getStoryUrl = (league, gameId) => {
-    const slugMap = { 'NBA': 'nba', 'NFL': 'nfl', 'MLB': 'mlb', 'NCAA': 'mens-college-basketball', 'CFB': 'college-football' };
+    if (league === 'PL') return `https://www.espn.com/soccer/match/_/gameId/${gameId}`;
+    const slugMap: Record<string, string> = { 'NBA': 'nba', 'NFL': 'nfl', 'MLB': 'mlb', 'NCAA': 'mens-college-basketball', 'CFB': 'college-football', 'WNBA': 'wnba' };
     const slug = slugMap[league] || 'nba';
     return `https://www.espn.com/${slug}/game/_/gameId/${gameId}`;
   };
@@ -860,8 +943,6 @@ function App() {
         })));
         return prev.filter(t => t !== id);
       } else {
-        // When ADDING a team, pre-mark any already-finished losses as notified
-        // so the celebration doesn't fire for old results
         const tData = ALL_TEAMS_DATA.find(t => t.id === id);
         if (tData) {
           const existingLossIds = rawGameEvents.filter(event => {
@@ -895,7 +976,6 @@ function App() {
       return ALL_TEAMS_DATA.filter(t => t.league === activeLeague && (searchTerm === '' || String(t.name).toLowerCase().includes(searchTerm.toLowerCase()) || String(t.mascot).toLowerCase().includes(searchTerm.toLowerCase()))).sort((a,b) => String(a.name).localeCompare(String(b.name)));
   }, [activeLeague, searchTerm]);
 
-  // FIX: Stable random history — re-rolls only on explicit refresh via randomSeed
   const randomHistory = useMemo(() => {
       if (hatedTeams.length === 0) return null;
       const availableHistory = [];
@@ -918,6 +998,63 @@ function App() {
       };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hatedTeams, randomSeed]);
+
+  const getStorySummaryHeadline = (losses) => {
+    const names = losses.map(g => g.team.mascot || g.team.name);
+    if (losses.length === 2) {
+      return pickRandom([
+        `Double-stuf! The ${names[0]} AND the ${names[1]} both lost!`,
+        `Two for one! The ${names[0]} AND the ${names[1]} lost!`,
+        `What a night. The ${names[0]} AND the ${names[1]}. Both gone.`,
+        `A perfect pair! The ${names[0]} AND the ${names[1]} both lost!`,
+        `Oh, this is beautiful. The ${names[0]} AND the ${names[1]} lost.`,
+      ]);
+    }
+    if (losses.length === 3) {
+      return pickRandom([
+        `Triple Joy Bonus! The ${names[0]}, the ${names[1]}, and the ${names[2]} all lost!`,
+        `Hat trick of hate. The ${names[0]}, ${names[1]}, and ${names[2]} all went down.`,
+        `They all lost. The ${names[0]}, ${names[1]}, and ${names[2]}. Every single one.`,
+        `Three losses. Three celebrations. The ${names[0]}, ${names[1]}, and ${names[2]}.`,
+      ]);
+    }
+    return pickRandom([
+      `This is not a drill. ${losses.length} of your most hated teams lost.`,
+      `An absolutely historic night. ${losses.length} teams lost.`,
+      `We need to talk. ${losses.length} of your teams lost. All of them.`,
+      `What a day. ${losses.length} losses. You're welcome.`,
+      `${losses.length} teams. ${losses.length} losses. This is fine.`,
+    ]);
+  };
+
+  const goStoriesNext = () => {
+    const total = (celebrationStories?.losses.length || 0) + 1;
+    if (storyIndex < total - 1) setStoryIndex(prev => prev + 1);
+  };
+
+  const goStoriesPrev = () => {
+    if (storyIndex > 0) setStoryIndex(prev => prev - 1);
+  };
+
+  const handleStoryTouchStart = (e) => {
+    touchStartXRef.current = e.touches[0].clientX;
+  };
+
+  const handleStoryTouchEnd = (e) => {
+    if (touchStartXRef.current === null) return;
+    const endX = e.changedTouches[0].clientX;
+    const delta = touchStartXRef.current - endX;
+    const absDelta = Math.abs(delta);
+    if (absDelta < 10) {
+      const width = window.innerWidth;
+      if (endX < width * 0.35) goStoriesPrev();
+      else goStoriesNext();
+    } else if (absDelta > 40) {
+      if (delta > 0) goStoriesNext();
+      else goStoriesPrev();
+    }
+    touchStartXRef.current = null;
+  };
 
   const openShare = (g) => {
     const lib = {
@@ -1055,7 +1192,7 @@ function App() {
                   </div>
                   <div className="p-5 flex justify-between items-center">
                     <div className="flex flex-col items-center w-1/3 text-center">
-                      <div className="w-14 h-14 rounded-full mb-2 flex items-center justify-center text-white font-black text-sm shadow-md border-2 border-white" style={{background:g.team.color}}>{String(g.team.id).substring(0,3).toUpperCase()}</div>
+                      <div className="w-14 h-14 rounded-full mb-2 flex items-center justify-center text-white font-black text-sm shadow-md border-2 border-white" style={{background:g.team.color}}>{String(g.team.id).split('_')[0].toUpperCase()}</div>
                       <span className="font-bold text-[10px] leading-tight uppercase">
                           {String(g.team.name).replace(String(g.team.mascot), '')} {String(g.team.mascot)}
                       </span>
@@ -1063,7 +1200,7 @@ function App() {
                     </div>
                     <div className="opacity-30 font-black italic text-sm">VS</div>
                     <div className="flex flex-col items-center w-1/3 opacity-80 text-center">
-                      <div className="w-14 h-14 rounded-full mb-2 flex items-center justify-center text-white font-black text-sm shadow-md border-2 border-white" style={{background: g.opponentTeam.color}}>{String(g.opponentTeam.id || '???').substring(0,3).toUpperCase()}</div>
+                      <div className="w-14 h-14 rounded-full mb-2 flex items-center justify-center text-white font-black text-sm shadow-md border-2 border-white" style={{background: g.opponentTeam.color}}>{String(g.opponentTeam.id || '???').split('_')[0].toUpperCase()}</div>
                       <span className="font-bold text-[10px] leading-tight uppercase">
                           {String(g.opponentTeam.name).replace(String(g.opponentTeam.mascot), '')} {String(g.opponentTeam.mascot)}
                       </span>
@@ -1083,7 +1220,7 @@ function App() {
         {view === 'manage' && (
           <div className="space-y-4">
             <div className="flex gap-1 overflow-x-auto pb-2">
-                {['NCAA', 'CFB', 'NBA', 'NFL', 'MLB'].filter(lg => enabledLeagues[lg]).map(lg => (
+                {['NCAA', 'CFB', 'NBA', 'NFL', 'MLB', 'WNBA', 'PL'].filter(lg => enabledLeagues[lg]).map(lg => (
                     <button key={lg} onClick={() => setActiveLeague(lg)} className={`px-4 py-1 text-xs font-bold rounded-full whitespace-nowrap ${activeLeague===lg ? 'bg-blue-600 text-white' : 'bg-slate-100'}`}>{lg}</button>
                 ))}
             </div>
@@ -1092,7 +1229,7 @@ function App() {
                 {manageList.map(t => (
                     <button key={t.id} onClick={() => toggleHate(t.id)} className={`w-full p-3 rounded-xl border flex items-center justify-between transition ${hatedTeams.includes(t.id)?`border-red-500 bg-red-50`:''}`}>
                         <div className="flex items-center gap-3">
-                            <div className="w-8 h-8 rounded-full flex items-center justify-center text-white text-[10px] font-bold" style={{background:t.color}}>{String(t.id).substring(0,3).toUpperCase()}</div>
+                            <div className="w-8 h-8 rounded-full flex items-center justify-center text-white text-[10px] font-bold" style={{background:t.color}}>{String(t.id).split('_')[0].toUpperCase()}</div>
                             <div className="text-left font-bold text-sm uppercase">{String(t.name).replace(String(t.mascot), '')} {String(t.mascot)}</div>
                         </div>
                         {hatedTeams.includes(t.id) && <Check size={18} className="text-red-500" />}
@@ -1107,9 +1244,6 @@ function App() {
             {DEBUG_MODE && (<>
             <button onClick={() => initNativeRegistration()} className="w-full p-4 bg-blue-600 text-white font-black rounded-xl shadow-lg flex items-center justify-center gap-2 active:scale-95 transition-transform italic uppercase tracking-tighter">
               <Zap size={20}/> Force Handshake Retry
-            </button>
-            <button onClick={handleForceSync} className="w-full p-4 bg-blue-600 text-white font-black rounded-xl shadow-lg flex items-center justify-center gap-2 active:scale-95 transition-transform italic uppercase tracking-tighter">
-              <RefreshCw size={20}/> Force Server Sync
             </button>
             <button onClick={() => setCelebration({
                 gif: CELEBRATION_GIFS_LIST[0],
@@ -1138,10 +1272,40 @@ function App() {
             </>)}
 
             <div className={`p-4 rounded-xl border-2 ${styles.card}`}>
+                <div className="flex justify-between items-center mb-3">
+                  <h3 className="text-xs font-bold uppercase opacity-50 tracking-widest">Quiet Hours</h3>
+                  <button onClick={() => setQuietHoursEnabled(v => !v)} className={quietHoursEnabled ? 'text-green-500' : 'text-slate-300'}>
+                    {quietHoursEnabled ? <ToggleRight size={32}/> : <ToggleLeft size={32}/>}
+                  </button>
+                </div>
+                <p className="text-xs opacity-40 mb-4">Mute notifications during these hours.</p>
+                <div className={`space-y-3 transition-opacity ${quietHoursEnabled ? 'opacity-100' : 'opacity-30 pointer-events-none'}`}>
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm font-bold uppercase">From</span>
+                    <input
+                      type="time"
+                      value={quietHoursStart}
+                      onChange={e => setQuietHoursStart(e.target.value)}
+                      className="border rounded-lg px-3 py-1 text-sm font-mono bg-white"
+                    />
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-sm font-bold uppercase">Until</span>
+                    <input
+                      type="time"
+                      value={quietHoursEnd}
+                      onChange={e => setQuietHoursEnd(e.target.value)}
+                      className="border rounded-lg px-3 py-1 text-sm font-mono bg-white"
+                    />
+                  </div>
+                </div>
+            </div>
+
+            <div className={`p-4 rounded-xl border-2 ${styles.card}`}>
                 <h3 className="text-xs font-bold uppercase opacity-50 mb-3 tracking-widest">Sports</h3>
                 {Object.keys(enabledLeagues).map(l=>(
                   <div key={l} className="flex justify-between items-center py-2 border-b last:border-0 border-slate-100 font-bold text-sm uppercase">
-                    {String(l)} <button onClick={()=>setEnabledLeagues(p=>({...p,[l]:!p[l]}))} className={enabledLeagues[l]?'text-green-500':'text-slate-300'}>{enabledLeagues[l]?<ToggleRight size={32}/>:<ToggleLeft size={32}/>}</button>
+                    {LEAGUE_NAMES[l] || String(l)} <button onClick={()=>setEnabledLeagues((p: Record<string, boolean>)=>({...p,[l]:!p[l]}))} className={enabledLeagues[l]?'text-green-500':'text-slate-300'}>{enabledLeagues[l]?<ToggleRight size={32}/>:<ToggleLeft size={32}/>}</button>
                   </div>
                 ))}
             </div>
@@ -1213,6 +1377,79 @@ function App() {
            </div>
         </div>
       )}
+
+      {celebrationStories && (
+        <div
+          className={`fixed inset-0 z-[100] bg-black transition-transform duration-700 ease-out ${showStories ? 'translate-y-0' : '-translate-y-full'}`}
+          onTouchStart={handleStoryTouchStart}
+          onTouchEnd={handleStoryTouchEnd}
+        >
+          <Confetti />
+
+          {/* Progress bars */}
+          <div className="absolute top-0 left-0 right-0 z-20 flex gap-1 px-3 pt-[calc(env(safe-area-inset-top)+10px)]">
+            {[...Array(celebrationStories.losses.length + 1)].map((_, i) => (
+              <div key={i} className="flex-1 h-[3px] rounded-full bg-white/30">
+                <div className={`h-full rounded-full bg-white transition-all duration-300 ${i <= storyIndex ? 'w-full' : 'w-0'}`} />
+              </div>
+            ))}
+          </div>
+
+          {/* Summary card — index 0 */}
+          {storyIndex === 0 && (
+            <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-green-500 to-emerald-700 px-8 text-center">
+              <div className="text-7xl mb-6">🎉</div>
+              <h1 className="text-3xl font-black italic text-white uppercase tracking-tighter leading-tight mb-6">
+                {getStorySummaryHeadline(celebrationStories.losses)}
+              </h1>
+              <p className="text-white/70 font-bold text-xs uppercase tracking-widest mt-4">
+                Swipe or tap to see each loss →
+              </p>
+            </div>
+          )}
+
+          {/* Individual loss cards — index 1+ */}
+          {storyIndex > 0 && (() => {
+            const loss = celebrationStories.losses[storyIndex - 1];
+            const gif = celebrationStories.gifs[storyIndex - 1];
+            const tagline = celebrationStories.taglines[storyIndex - 1];
+            const isLast = storyIndex === celebrationStories.losses.length;
+            return (
+              <div className="w-full h-full flex flex-col">
+                <div className="w-full bg-green-500 py-12 pb-24 shadow-2xl relative z-10 flex flex-col items-center justify-end" style={{height: '45%'}}>
+                  <div className="w-64 h-64 rounded-2xl overflow-hidden shadow-2xl border-4 border-white translate-y-1/2">
+                    <img src={gif} alt="Celebration" className="w-full h-full object-cover" />
+                  </div>
+                </div>
+                <div className="flex-1 bg-white flex flex-col items-center pt-32 px-6 text-center">
+                  <h1 className="text-4xl font-black italic text-slate-900 mb-2 tracking-tighter uppercase animate-bounce">IT HAPPENED!</h1>
+                  <div className="mt-4 mb-2">
+                    <p className="text-xl font-bold text-slate-700 mb-3">
+                      {loss.opponentTeam.name} beat {loss.team.name}
+                    </p>
+                    <p className="text-6xl font-black text-slate-900 my-2">{loss.opponentTeam.score} - {loss.team.score}</p>
+                  </div>
+                  <div className="flex items-center gap-2 text-yellow-500 font-bold text-sm tracking-widest uppercase bg-slate-900 px-3 py-1 rounded-full mt-4">
+                    <Target size={14} className="fill-current" /> {tagline} <Target size={14} className="fill-current" />
+                  </div>
+                  {isLast ? (
+                    <button
+                      onTouchEnd={(e) => { e.stopPropagation(); setCelebrationStories(null); }}
+                      onClick={() => setCelebrationStories(null)}
+                      className="mt-8 bg-slate-900 text-white font-black uppercase tracking-widest px-10 py-3 rounded-full text-sm active:scale-95 transition-transform"
+                    >
+                      Done
+                    </button>
+                  ) : (
+                    <p className="mt-8 text-slate-400 text-xs font-bold uppercase tracking-widest">Tap or swipe for next loss →</p>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
     </div>
   );
 }
