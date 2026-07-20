@@ -98,26 +98,224 @@ const getOverallRecord = (competitor) => {
     return rec ? rec.summary : null;
 };
 
-// Football scoreboards don't include team stats, so pull the summary (box score)
-// for the one game we're about to alert on.
-const fetchFootballBoxStats = async (league, eventId, teamId) => {
-    const path = league === 'NFL' ? 'football/nfl' : 'football/college-football';
+// ESPN's site-API path per league, used for the per-game summary/box-score endpoint.
+const SPORT_PATH = {
+    'NCAA': 'basketball/mens-college-basketball',
+    'CFB': 'football/college-football',
+    'NBA': 'basketball/nba',
+    'NFL': 'football/nfl',
+    'MLB': 'baseball/mlb',
+    'WNBA': 'basketball/wnba',
+    'PL': 'soccer/eng.1'
+};
+
+// One full game summary (box score, leaders, etc.) can be needed by multiple
+// helpers for the same alert — cache it per event so we only fetch it once.
+const gameSummaryCache = new Map(); // eventId -> summary payload
+
+const fetchGameSummary = async (league, eventId) => {
+    if (gameSummaryCache.has(eventId)) return gameSummaryCache.get(eventId);
+    const sportPath = SPORT_PATH[league];
+    if (!sportPath) return null;
     try {
-        const res = await axios.get(`https://site.api.espn.com/apis/site/v2/sports/${path}/summary?event=${eventId}`, { timeout: 8000 });
-        const teams = res.data?.boxscore?.teams || [];
-        const entry = teams.find(t => String(t.team?.id) === String(teamId));
-        if (!entry) return {};
-        const stats = {};
-        (entry.statistics || []).forEach(s => { stats[s.name] = s.displayValue; });
-        return stats;
+        const res = await axios.get(`https://site.api.espn.com/apis/site/v2/sports/${sportPath}/summary?event=${eventId}`, { timeout: 8000 });
+        gameSummaryCache.set(eventId, res.data);
+        return res.data;
     } catch (e) {
-        console.warn(`⚠️ Box score fetch failed for ${league} game ${eventId}: ${e.message}`);
-        return {};
+        console.warn(`⚠️ Game summary fetch failed for ${league} game ${eventId}: ${e.message}`);
+        return null;
     }
 };
 
+// Football scoreboards don't include team stats, so pull them from the summary.
+const fetchFootballBoxStats = async (league, eventId, teamId) => {
+    const summary = await fetchGameSummary(league, eventId);
+    const teams = summary?.boxscore?.teams || [];
+    const entry = teams.find(t => String(t.team?.id) === String(teamId));
+    if (!entry) return {};
+    const stats = {};
+    (entry.statistics || []).forEach(s => { stats[s.name] = s.displayValue; });
+    return stats;
+};
+
+// Finds one player's stat row in a specific stat group (passing, fumbles,
+// batting, etc.) in a game summary's individual box score for a given team.
+const getPlayerStatFromCategory = (summary, teamId, athleteId, categoryName) => {
+    const playerGroups = summary?.boxscore?.players || [];
+    const teamEntry = playerGroups.find(p => String(p.team?.id) === String(teamId));
+    if (!teamEntry) return null;
+    const group = (teamEntry.statistics || []).find(s => s.name === categoryName);
+    if (!group) return null;
+    const row = (group.athletes || []).find(a => String(a.athlete?.id) === String(athleteId));
+    if (!row) return null;
+    return { name: row.athlete.displayName, didNotPlay: !!row.didNotPlay, keys: group.keys, stats: row.stats };
+};
+
+// Searches every stat group (passing, batting, etc.) for a given athlete —
+// used when we don't already know which single category they'd be in.
+const getPlayerBoxScoreStats = (summary, teamId, athleteId) => {
+    const playerGroups = summary?.boxscore?.players || [];
+    const teamEntry = playerGroups.find(p => String(p.team?.id) === String(teamId));
+    if (!teamEntry) return null;
+    for (const statGroup of teamEntry.statistics || []) {
+        const row = (statGroup.athletes || []).find(a => String(a.athlete?.id) === String(athleteId));
+        if (row) {
+            return {
+                name: row.athlete.displayName,
+                didNotPlay: !!row.didNotPlay,
+                keys: statGroup.keys,
+                stats: row.stats
+            };
+        }
+    }
+    return null;
+};
+
+// The QB with the most attempts in this specific game — no season tracking
+// needed since "who played QB tonight" is exactly what the box score shows.
+const getGamePassingLeader = (summary, teamId) => {
+    const playerGroups = summary?.boxscore?.players || [];
+    const teamEntry = playerGroups.find(p => String(p.team?.id) === String(teamId));
+    if (!teamEntry) return null;
+    const passing = (teamEntry.statistics || []).find(s => s.name === 'passing');
+    if (!passing || !(passing.athletes || []).length) return null;
+    const ranked = passing.athletes
+        .map(a => ({ a, attempts: parseInt((a.stats[0] || '0/0').split('/')[1]) || 0 }))
+        .sort((x, y) => y.attempts - x.attempts);
+    if (ranked[0].attempts === 0) return null;
+    const athlete = ranked[0].a.athlete;
+    return { athleteId: String(athlete.id), name: athlete.displayName, keys: passing.keys, stats: ranked[0].a.stats };
+};
+
+// Only worth a line if the QB actually gave the game away — 2+ turnovers.
+const formatFootballLine = (summary, teamId, leader) => {
+    if (!leader) return null;
+    const idx = (key) => leader.keys.indexOf(key);
+    const ints = parseInt(leader.stats[idx('interceptions')]) || 0;
+
+    const fumbleRow = getPlayerStatFromCategory(summary, teamId, leader.athleteId, 'fumbles');
+    const fumblesLost = fumbleRow ? (parseInt(fumbleRow.stats[fumbleRow.keys.indexOf('fumblesLost')]) || 0) : 0;
+
+    const turnovers = ints + fumblesLost;
+    if (turnovers < 2) return null;
+
+    const compAtt = leader.stats[idx('completions/passingAttempts')];
+    const yards = leader.stats[idx('passingYards')];
+    const parts = [];
+    if (ints > 0) parts.push(`${ints} INT${ints > 1 ? 's' : ''}`);
+    if (fumblesLost > 0) parts.push(`${fumblesLost} lost fumble${fumblesLost > 1 ? 's' : ''}`);
+    return `${leader.name} went ${compAtt} for ${yards} yards with ${parts.join(' and ')}.`;
+};
+
+// Only worth a line if they shot poorly (<30% FG) AND scored well under
+// their season average (<60% of it) — a good night from the star shouldn't
+// get flagged just because the team still lost.
+const formatBasketballPlayerLine = (seasonLeader, playerBox) => {
+    if (!playerBox) return null;
+    if (playerBox.didNotPlay) return `${seasonLeader.name} didn't even play.`;
+    const idx = (key) => playerBox.keys.indexOf(key);
+    const pts = parseFloat(playerBox.stats[idx('points')]);
+    const fg = playerBox.stats[idx('fieldGoalsMade-fieldGoalsAttempted')];
+    if (Number.isNaN(pts) || !fg) return null;
+    const [made, attempted] = fg.split('-').map(Number);
+    if (!attempted) return null;
+    const fgPct = made / attempted;
+    const seasonAvg = seasonLeader.value;
+    const isBad = fgPct < 0.30 && seasonAvg && pts < seasonAvg * 0.6;
+    if (!isBad) return null;
+    return `${playerBox.name} shot ${fg} for just ${pts} points.`;
+};
+
+// Only worth a line if they went hitless in a real number of at-bats.
+const formatBaseballPlayerLine = (leaderName, playerBox) => {
+    if (!playerBox) return null;
+    if (playerBox.didNotPlay) return `${leaderName} didn't even play.`;
+    const idx = playerBox.keys.indexOf('hits-atBats');
+    const [hits, atBats] = (playerBox.stats[idx] || '').split('-').map(Number);
+    if (Number.isNaN(hits) || Number.isNaN(atBats)) return null;
+    if (!(hits === 0 && atBats >= 3)) return null;
+    return `${playerBox.name} went 0-for-${atBats}.`;
+};
+
+// --- SEASON LEADER LOOKUP (the team's actual best player, not just tonight's) ---
+// Cached in Firestore since it barely moves within a season — refetching every
+// alert would mean two extra ESPN calls per loss for no benefit.
+const SEASON_LEADER_CATEGORY = {
+    NBA: 'pointsPerGame',
+    NCAA: 'pointsPerGame',
+    WNBA: 'pointsPerGame',
+    MLB: 'RBIs'
+};
+const CORE_SPORT_LEAGUE = {
+    NBA: ['basketball', 'nba'],
+    NCAA: ['basketball', 'mens-college-basketball'],
+    WNBA: ['basketball', 'wnba'],
+    MLB: ['baseball', 'mlb']
+};
+const SEASON_LEADER_CACHE_TTL_MS = 3 * 24 * 60 * 60 * 1000; // 3 days
+
+const fetchSeasonLeader = async (league, teamId) => {
+    const category = SEASON_LEADER_CATEGORY[league];
+    const sportLeague = CORE_SPORT_LEAGUE[league];
+    if (!category || !sportLeague) return null;
+    const [sport, lg] = sportLeague;
+    const year = Number(new Date().toLocaleDateString("en-US", { timeZone: "America/New_York", year: "numeric" }));
+
+    try {
+        const leadersRes = await axios.get(
+            `https://sports.core.api.espn.com/v2/sports/${sport}/leagues/${lg}/seasons/${year}/types/2/teams/${teamId}/leaders`,
+            { timeout: 8000 }
+        );
+        const cat = (leadersRes.data.categories || []).find(c => c.name === category);
+        const top = cat?.leaders?.[0];
+        const athleteRef = top?.athlete?.$ref;
+        if (!athleteRef) return null;
+
+        const athleteRes = await axios.get(athleteRef, { timeout: 8000 });
+        const athleteId = athleteRes.data?.id ? String(athleteRes.data.id) : null;
+        const name = athleteRes.data?.displayName;
+        if (!athleteId || !name) return null;
+
+        return { athleteId, name, category, value: top.value };
+    } catch (e) {
+        console.warn(`⚠️ Season leader fetch failed for ${league} team ${teamId}: ${e.message}`);
+        return null;
+    }
+};
+
+const getSeasonLeader = async (league, teamId) => {
+    if (!SEASON_LEADER_CATEGORY[league]) return null;
+    const cacheRef = db.collection('team_season_leaders').doc(`${league}_${teamId}`);
+
+    try {
+        const cached = await cacheRef.get();
+        if (cached.exists) {
+            const data = cached.data();
+            const updatedMs = data.updatedAt?.toMillis ? data.updatedAt.toMillis() : 0;
+            if (data.athleteId && Date.now() - updatedMs < SEASON_LEADER_CACHE_TTL_MS) {
+                return { athleteId: data.athleteId, name: data.name, value: data.value };
+            }
+        }
+    } catch (e) {
+        console.warn(`⚠️ Season leader cache read failed for ${league} team ${teamId}: ${e.message}`);
+    }
+
+    const fresh = await fetchSeasonLeader(league, teamId);
+    if (fresh) {
+        cacheRef.set({
+            athleteId: fresh.athleteId,
+            name: fresh.name,
+            category: fresh.category,
+            value: fresh.value,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        }).catch(e => console.warn(`⚠️ Season leader cache write failed for ${league} team ${teamId}: ${e.message}`));
+    }
+    return fresh;
+};
+
 // Returns one biting, stat-specific sentence about the loser (or null if the
-// box score offers nothing juicy). Candidates are ordered most-damning first.
+// box score offers nothing juicy). Candidates are ordered most-damning first;
+// a line about the team's actual best player always leads when one is found.
 const buildStatLine = async (league, loser, winner, event) => {
     const loserScore = parseInt(loser.score) || 0;
     const winnerScore = parseInt(winner.score) || 0;
@@ -125,6 +323,13 @@ const buildStatLine = async (league, loser, winner, event) => {
     const candidates = [];
 
     if (league === 'NBA' || league === 'NCAA' || league === 'WNBA') {
+        const seasonLeader = await getSeasonLeader(league, loser.team.id);
+        if (seasonLeader) {
+            const summary = await fetchGameSummary(league, event.id);
+            const playerBox = summary ? getPlayerBoxScoreStats(summary, loser.team.id, seasonLeader.athleteId) : null;
+            const playerLine = formatBasketballPlayerLine(seasonLeader, playerBox);
+            if (playerLine) candidates.push(playerLine);
+        }
         const threePct = getStat(loser, 'threePointPct');
         const fgPct = getStat(loser, 'fieldGoalPct');
         const topScorer = getLeader(loser, 'points');
@@ -132,12 +337,24 @@ const buildStatLine = async (league, loser, winner, event) => {
         if (fgPct !== null && fgPct < 40) candidates.push(`${fgPct}% from the field. Woof.`);
         if (topScorer && topScorer.displayValue) candidates.push(`${topScorer.name}'s ${topScorer.displayValue} points weren't enough.`);
     } else if (league === 'MLB') {
+        const seasonLeader = await getSeasonLeader(league, loser.team.id);
+        if (seasonLeader) {
+            const summary = await fetchGameSummary(league, event.id);
+            const playerBox = summary ? getPlayerBoxScoreStats(summary, loser.team.id, seasonLeader.athleteId) : null;
+            const playerLine = formatBaseballPlayerLine(seasonLeader.name, playerBox);
+            if (playerLine) candidates.push(playerLine);
+        }
         const hits = getStat(loser, 'hits');
         const errors = getStat(loser, 'errors');
         if (loserScore === 0) candidates.push(`Shut out. Zero runs.`);
         if (hits !== null && hits <= 4) candidates.push(`They managed just ${hits} hit${hits === 1 ? '' : 's'}.`);
         if (errors !== null && errors >= 2) candidates.push(`${errors} errors. Little League stuff.`);
     } else if (league === 'NFL' || league === 'CFB') {
+        const summary = await fetchGameSummary(league, event.id);
+        const passingLeader = summary ? getGamePassingLeader(summary, loser.team.id) : null;
+        const qbLine = summary ? formatFootballLine(summary, loser.team.id, passingLeader) : null;
+        if (qbLine) candidates.push(qbLine);
+
         const box = await fetchFootballBoxStats(league, event.id, loser.team.id);
         const totalYards = parseInt(box.totalYards);
         const turnovers = parseInt(box.turnovers);
@@ -284,18 +501,9 @@ exports.checkScores = onSchedule("every 5 minutes", async (event) => {
     const ts = Date.now();
 
     const leagues = ['NCAA', 'NBA', 'NFL', 'MLB', 'CFB', 'WNBA', 'PL'].filter(isLeagueInSeason);
-    const pathMap = {
-        'NCAA': 'basketball/mens-college-basketball',
-        'CFB': 'football/college-football',
-        'NBA': 'basketball/nba',
-        'NFL': 'football/nfl',
-        'MLB': 'baseball/mlb',
-        'WNBA': 'basketball/wnba',
-        'PL': 'soccer/eng.1'
-    };
 
     for (const league of leagues) {
-        const sportPath = pathMap[league];
+        const sportPath = SPORT_PATH[league];
         let urls = [];
         
         datesToCheck.forEach(dateStr => {
