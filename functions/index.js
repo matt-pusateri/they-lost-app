@@ -29,10 +29,10 @@ Object.entries(RAW_TEAMS).forEach(([league, teams]) => {
 const findTeamIdByEspnData = (espnTeam, league) => {
     const abbr = espnTeam.team.abbreviation.toLowerCase();
     const displayName = espnTeam.team.displayName.toLowerCase();
-    
+
     const directMatch = Object.values(TEAM_MAP).find(t => {
-        const cleanId = t.id.replace(/_nba|_bb|_fb|_mlb|_nfl|_wnba|_pl$/, '').toLowerCase();
-        return cleanId === abbr && t.league === league; 
+        const cleanId = t.id.replace(/_(nba|bb|fb|mlb|nfl|wnba|pl)$/, '').toLowerCase();
+        return cleanId === abbr && t.league === league;
     });
     if (directMatch) return directMatch.id;
 
@@ -46,18 +46,169 @@ const findTeamIdByEspnData = (espnTeam, league) => {
 
 const getTargetDates = () => {
     const now = new Date();
-    
+
     const getNYDateStr = (dateObj) => {
         return dateObj.toLocaleDateString("en-CA", { timeZone: "America/New_York" }).replace(/-/g, '');
     };
 
     const todayStr = getNYDateStr(now);
-    
+
     const yesterday = new Date(now);
-    yesterday.setHours(yesterday.getHours() - 24); 
+    yesterday.setHours(yesterday.getHours() - 24);
     const yesterdayStr = getNYDateStr(yesterday);
 
     return [todayStr, yesterdayStr];
+};
+
+// Months (1-12) each league is in season, with a lead-in month.
+// Keep in sync with SEASON_MONTHS in src/App.tsx.
+const SEASON_MONTHS = {
+    NCAA: [10, 11, 12, 1, 2, 3, 4],
+    CFB: [8, 9, 10, 11, 12, 1],
+    NBA: [10, 11, 12, 1, 2, 3, 4, 5, 6],
+    NFL: [8, 9, 10, 11, 12, 1, 2],
+    MLB: [3, 4, 5, 6, 7, 8, 9, 10, 11],
+    WNBA: [4, 5, 6, 7, 8, 9, 10],
+    PL: [7, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5]
+};
+
+const isLeagueInSeason = (league) => {
+    const nyMonth = Number(new Date().toLocaleDateString("en-US", { timeZone: "America/New_York", month: "numeric" }));
+    return (SEASON_MONTHS[league] || []).includes(nyMonth);
+};
+
+// --- BOX SCORE / STAT HELPERS (context-aware trash talk) ---
+const getStat = (competitor, name) => {
+    const s = (competitor.statistics || []).find(x => x.name === name);
+    if (!s || s.displayValue === undefined) return null;
+    const v = parseFloat(s.displayValue);
+    return Number.isNaN(v) ? null : v;
+};
+
+const getLeader = (competitor, category) => {
+    const cat = (competitor.leaders || []).find(l => l.name === category);
+    const top = cat && cat.leaders && cat.leaders[0];
+    if (!top) return null;
+    const name = top.athlete?.shortName || top.athlete?.displayName;
+    return name ? { name, displayValue: top.displayValue, value: top.value } : null;
+};
+
+const getOverallRecord = (competitor) => {
+    const rec = (competitor.records || []).find(r => r.type === 'total' || r.name === 'overall');
+    return rec ? rec.summary : null;
+};
+
+// Football scoreboards don't include team stats, so pull the summary (box score)
+// for the one game we're about to alert on.
+const fetchFootballBoxStats = async (league, eventId, teamId) => {
+    const path = league === 'NFL' ? 'football/nfl' : 'football/college-football';
+    try {
+        const res = await axios.get(`https://site.api.espn.com/apis/site/v2/sports/${path}/summary?event=${eventId}`, { timeout: 8000 });
+        const teams = res.data?.boxscore?.teams || [];
+        const entry = teams.find(t => String(t.team?.id) === String(teamId));
+        if (!entry) return {};
+        const stats = {};
+        (entry.statistics || []).forEach(s => { stats[s.name] = s.displayValue; });
+        return stats;
+    } catch (e) {
+        console.warn(`⚠️ Box score fetch failed for ${league} game ${eventId}: ${e.message}`);
+        return {};
+    }
+};
+
+// Returns one biting, stat-specific sentence about the loser (or null if the
+// box score offers nothing juicy). Candidates are ordered most-damning first.
+const buildStatLine = async (league, loser, winner, event) => {
+    const loserScore = parseInt(loser.score) || 0;
+    const winnerScore = parseInt(winner.score) || 0;
+    const record = getOverallRecord(loser);
+    const candidates = [];
+
+    if (league === 'NBA' || league === 'NCAA' || league === 'WNBA') {
+        const threePct = getStat(loser, 'threePointPct');
+        const fgPct = getStat(loser, 'fieldGoalPct');
+        const topScorer = getLeader(loser, 'points');
+        if (threePct !== null && threePct < 25) candidates.push(`They shot ${threePct}% from three tonight. Embarrassing.`);
+        if (fgPct !== null && fgPct < 40) candidates.push(`${fgPct}% from the field. Woof.`);
+        if (topScorer && topScorer.displayValue) candidates.push(`${topScorer.name}'s ${topScorer.displayValue} points weren't enough.`);
+    } else if (league === 'MLB') {
+        const hits = getStat(loser, 'hits');
+        const errors = getStat(loser, 'errors');
+        if (loserScore === 0) candidates.push(`Shut out. Zero runs.`);
+        if (hits !== null && hits <= 4) candidates.push(`They managed just ${hits} hit${hits === 1 ? '' : 's'}.`);
+        if (errors !== null && errors >= 2) candidates.push(`${errors} errors. Little League stuff.`);
+    } else if (league === 'NFL' || league === 'CFB') {
+        const box = await fetchFootballBoxStats(league, event.id, loser.team.id);
+        const totalYards = parseInt(box.totalYards);
+        const turnovers = parseInt(box.turnovers);
+        if (loserScore === 0) candidates.push(`Shut out. Goose egg.`);
+        if (!Number.isNaN(turnovers) && turnovers >= 3) candidates.push(`${turnovers} turnovers. Generous of them.`);
+        if (!Number.isNaN(totalYards) && totalYards < 250) candidates.push(`${totalYards} total yards of offense. Yikes.`);
+    } else if (league === 'PL') {
+        if (loserScore === 0 && winnerScore >= 3) candidates.push(`A ${winnerScore}-nil drubbing.`);
+        else if (loserScore === 0) candidates.push(`Couldn't find the net once.`);
+        else if (winnerScore - loserScore >= 3) candidates.push(`Thrashed ${winnerScore}-${loserScore}.`);
+    }
+
+    if (candidates.length === 0 && record) candidates.push(`They fall to ${record}.`);
+    return candidates.length > 0 ? candidates[0] : null;
+};
+
+// --- LOSS STREAK TRACKER ---
+// Records every completed game (once) in processed_results and keeps a running
+// loss streak per team in team_streaks. Returns the loser's current streak
+// count (including this loss), or null if the loser isn't a tracked team.
+const processedResultsCache = new Map(); // eventId -> loser's streak, survives warm invocations
+
+const updateStreaks = async (event, loserTeamId, winnerTeamId, gameDateNY, league) => {
+    if (!loserTeamId && !winnerTeamId) return null;
+    if (processedResultsCache.has(event.id)) return processedResultsCache.get(event.id);
+    const resultRef = db.collection('processed_results').doc(String(event.id));
+    try {
+        const streak = await db.runTransaction(async (t) => {
+            const resultDoc = await t.get(resultRef);
+            const loserRef = loserTeamId ? db.collection('team_streaks').doc(loserTeamId) : null;
+            const loserDoc = loserRef ? await t.get(loserRef) : null;
+
+            // Already counted this game — just report the current streak.
+            if (resultDoc.exists) {
+                return loserDoc && loserDoc.exists ? (loserDoc.data().lossStreak || 0) : null;
+            }
+
+            const newStreak = (loserDoc && loserDoc.exists ? (loserDoc.data().lossStreak || 0) : 0) + 1;
+
+            t.set(resultRef, {
+                loserId: loserTeamId || null,
+                winnerId: winnerTeamId || null,
+                gameDate: gameDateNY,
+                league,
+                processedAt: admin.firestore.FieldValue.serverTimestamp()
+            });
+            if (loserRef) {
+                t.set(loserRef, {
+                    lossStreak: newStreak,
+                    lastGameId: String(event.id),
+                    lastLossDate: gameDateNY,
+                    league,
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp()
+                }, { merge: true });
+            }
+            if (winnerTeamId) {
+                t.set(db.collection('team_streaks').doc(winnerTeamId), {
+                    lossStreak: 0,
+                    lastGameId: String(event.id),
+                    league,
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp()
+                }, { merge: true });
+            }
+            return loserTeamId ? newStreak : null;
+        });
+        processedResultsCache.set(event.id, streak);
+        return streak;
+    } catch (e) {
+        console.error(`❌ Streak update failed for game ${event.id}:`, e);
+        return null;
+    }
 };
 
 // --- 3. REGISTER TOKEN FUNCTION (HTTP) ---
@@ -132,7 +283,7 @@ exports.checkScores = onSchedule("every 5 minutes", async (event) => {
 
     const ts = Date.now();
 
-    const leagues = ['NCAA', 'NBA', 'NFL', 'MLB', 'CFB', 'WNBA', 'PL'];
+    const leagues = ['NCAA', 'NBA', 'NFL', 'MLB', 'CFB', 'WNBA', 'PL'].filter(isLeagueInSeason);
     const pathMap = {
         'NCAA': 'basketball/mens-college-basketball',
         'CFB': 'football/college-football',
@@ -193,142 +344,171 @@ exports.checkScores = onSchedule("every 5 minutes", async (event) => {
                 if (!loser) continue; 
 
                 const loserTeamId = findTeamIdByEspnData(loser, league);
+                const winnerTeamId = findTeamIdByEspnData(winner, league);
+
+                // Track loss streaks for every completed game involving mapped
+                // teams (exactly once per game), even ones nobody gets alerted
+                // about — a streak has to keep counting between alerts.
+                const lossStreak = await updateStreaks(event, loserTeamId, winnerTeamId, gameDateNY, league);
 
                 if (loserTeamId) {
-                    console.log(`📋 Loss detected: ${TEAM_MAP[loserTeamId].name} (${loserTeamId}) | Game: ${event.id} | League: ${league}`);
+                    console.log(`📋 Loss detected: ${TEAM_MAP[loserTeamId].name} (${loserTeamId}) | Game: ${event.id} | League: ${league} | Streak: ${lossStreak}`);
                     const gameRef = db.collection('alerted_games').doc(event.id);
 
                     try {
-                        await db.runTransaction(async (t) => {
-                            const doc = await t.get(gameRef);
+                        const alreadyAlerted = await gameRef.get();
+                        if (alreadyAlerted.exists) {
+                            console.log(`⏭️ Skipped (already alerted): game ${event.id}`);
+                            continue;
+                        }
 
-                            if (doc.exists) {
-                                console.log(`⏭️ Skipped (already alerted): game ${event.id}`);
-                                return;
+                        const teamName = TEAM_MAP[loserTeamId].name;
+                        const winnerName = winner.team.displayName;
+                        const winnerScore = parseInt(winner.score) || 0;
+                        const loserScore = parseInt(loser.score) || 0;
+                        const margin = Math.abs(winnerScore - loserScore);
+                        const finalScore = `${winnerScore}-${loserScore}`;
+                        const isBasketball = league === 'NBA' || league === 'NCAA' || league === 'WNBA';
+                        const isBigMargin = isBasketball && margin > 10;
+
+                        // FIND USERS who hate this team
+                        const usersSnapshot = await db.collection('users')
+                            .where('selectedTeams', 'array-contains', loserTeamId)
+                            .get();
+
+                        console.log(`👥 User lookup for ${TEAM_MAP[loserTeamId].name}: ${usersSnapshot.size} document(s) matched`);
+                        if (usersSnapshot.empty) {
+                            console.log(`⏭️ Skipped (no users): game ${event.id}, team ${loserTeamId}`);
+                            continue;
+                        }
+
+                        let messageStyles;
+
+                        if (isBigMargin) {
+                          messageStyles = [
+                            `All is right with the world. ${teamName} lost by ${margin}, ${finalScore}! 🌍`,
+                            `${teamName} got demolished ${finalScore}. 📉`,
+                            `That's what I'm talking about. ${teamName} lost by ${margin}, ${finalScore}! 👏`,
+                            `Poetry. ${teamName} down ${finalScore}. 📜`,
+                            `Chef's kiss. ${teamName} lost ${finalScore}. 👨‍🍳💋`,
+                            `My day just got better. ${teamName} lost ${finalScore}. ☀️`
+                          ];
+                        } else {
+                          messageStyles = [
+                            `So... ${winnerName} beat ${teamName}, ${finalScore}. 😬`,
+                            `Yes! ${winnerName} took down ${teamName}, ${finalScore}.`,
+                            `${teamName} lost to ${winnerName}, ${finalScore}. 👀`,
+                            `Couldn't happen to a nicer team. ${teamName} lost to ${winnerName}, ${finalScore}. 🙃`,
+                            `${teamName} just made my day. Lost to ${winnerName}, ${finalScore}. 🎉`,
+                            `${teamName} took the L against ${winnerName}, ${finalScore}. 😏`,
+                            `That's what I'm talking about. ${winnerName} beat ${teamName}, ${finalScore}. 👏`,
+                            `${teamName} adding to the highlight reel... of losses. Lost to ${winnerName}, ${finalScore}. 📹`,
+                            `The universe is in balance. ${teamName} lost to ${winnerName}, ${finalScore}. ⚖️`,
+                            `FINAL: ${winnerName} beats ${teamName}, ${finalScore}.`,
+                            `THEY LOST! ${teamName} fell to ${winnerName}, ${finalScore}.`,
+                            `GAME OVER: ${teamName} loses to ${winnerName}, ${finalScore}.`,
+                            `Christmas came early. ${teamName} lost to ${winnerName}, ${finalScore}. 🎄`
+                          ];
+                        }
+
+                        const randomMessage = messageStyles[Math.floor(Math.random() * messageStyles.length)];
+
+                        // CONTEXT-AWARE TRASH TALK: append a box-score dig when there is one
+                        const statLine = await buildStatLine(league, loser, winner, event);
+
+                        // STREAK MILESTONES: 3+ straight losses upgrades the title
+                        const isMilestone = lossStreak !== null && lossStreak >= 3;
+                        const title = isMilestone ? "🎉 THEY LOST AGAIN!" : "🎉 THEY LOST!";
+                        let body = randomMessage;
+                        if (statLine) body += ` ${statLine}`;
+                        if (isMilestone) {
+                            body += ` ${teamName} has now dropped ${lossStreak} straight games.`;
+                        } else if (lossStreak === 2) {
+                            body += ` That's 2 losses in a row.`;
+                        }
+
+                        // DEDUPLICATE by userId field to prevent double-notifications
+                        // when a user has both an old token-keyed doc and a new userId-keyed doc.
+                        // Falls back to fcmToken as the dedup key if userId is not present.
+                        const seenUsers = new Map();
+                        usersSnapshot.forEach(userDoc => {
+                            const userData = userDoc.data();
+                            const dedupeKey = userData.userId || userData.fcmToken;
+                            if (dedupeKey && !seenUsers.has(dedupeKey)) {
+                                seenUsers.set(dedupeKey, userData);
                             }
+                        });
 
-                            const teamName = TEAM_MAP[loserTeamId].name;
-                            const winnerName = winner.team.displayName;
-                            const margin = Math.abs(winner.score - loser.score);
-                            const isBasketball = league === 'NBA' || league === 'NCAA' || league === 'WNBA';
-                            const isBigMargin = isBasketball && margin > 10;
-                            
-                            let messageStyles;
-                            
-                            if (isBigMargin) {
-                              messageStyles = [
-                                `All is right with the world. ${teamName} lost by ${margin}! 🌍`,
-                                `${teamName} got demolished by ${margin} points. 📉`,
-                                `That's what I'm talking about. ${teamName} lost by ${margin}! 👏`,
-                                `Poetry. ${teamName} down by ${margin}. 📜`,
-                                `Chef's kiss. ${teamName} lost by ${margin} points. 👨‍🍳💋`,
-                                `My day just got better. ${teamName} lost by ${margin}. ☀️`
-                              ];
-                            } else {
-                              messageStyles = [
-                                `So... ${winnerName} beat ${teamName}. 😬`,
-                                `Yes! ${winnerName} took down ${teamName}.`,
-                                `${teamName} lost to ${winnerName}. 👀`,
-                                `Couldn't happen to a nicer team. ${teamName} lost to ${winnerName}. 🙃`,
-                                `${teamName} just made my day. Lost to ${winnerName}. 🎉`,
-                                `${teamName} took the L against ${winnerName}. 😏`,
-                                `That's what I'm talking about. ${winnerName} beat ${teamName}. 👏`,
-                                `${teamName} adding to the highlight reel... of losses. Lost to ${winnerName}. 📹`,
-                                `The universe is in balance. ${teamName} lost to ${winnerName}. ⚖️`,
-                                `FINAL: ${winnerName} beats ${teamName}.`,
-                                `THEY LOST! ${teamName} fell to ${winnerName}.`,
-                                `GAME OVER: ${teamName} loses to ${winnerName}.`,
-                                `Christmas came early. ${teamName} lost to ${winnerName}. 🎄`
-                              ];
-                            }
-                            
-                            const randomMessage = messageStyles[Math.floor(Math.random() * messageStyles.length)];
-                            
-                            // FIND USERS who hate this team
-                            const usersSnapshot = await db.collection('users')
-                                .where('selectedTeams', 'array-contains', loserTeamId)
-                                .get();
+                        console.log(`👥 After dedup: ${seenUsers.size} unique user(s) to notify (${usersSnapshot.size} raw docs)`);
 
-                            console.log(`👥 User lookup for ${TEAM_MAP[loserTeamId].name}: ${usersSnapshot.size} document(s) matched`);
-                            if (usersSnapshot.empty) {
-                                console.log(`⏭️ Skipped (no users): game ${event.id}, team ${loserTeamId}`);
-                                return;
-                            }
-
-                            // DEDUPLICATE by userId field to prevent double-notifications
-                            // when a user has both an old token-keyed doc and a new userId-keyed doc.
-                            // Falls back to fcmToken as the dedup key if userId is not present.
-                            const seenUsers = new Map();
-                            usersSnapshot.forEach(userDoc => {
-                                const userData = userDoc.data();
-                                const dedupeKey = userData.userId || userData.fcmToken;
-                                if (dedupeKey && !seenUsers.has(dedupeKey)) {
-                                    seenUsers.set(dedupeKey, userData);
-                                }
-                            });
-
-                            console.log(`👥 After dedup: ${seenUsers.size} unique user(s) to notify (${usersSnapshot.size} raw docs)`);
-
-                            // SEND TO EACH UNIQUE USER
-                            const notifications = [];
-                            seenUsers.forEach((userData) => {
-                                const token = userData.fcmToken;
-
-                                if (!token) return;
-
-                                const payload = {
-                                    notification: {
-                                        title: "🎉 THEY LOST!",
-                                        body: randomMessage
-                                    },
-                                    apns: {
-                                        payload: {
-                                            aps: {
-                                                alert: {
-                                                    title: "🎉 THEY LOST!",
-                                                    body: randomMessage
-                                                },
-                                                sound: "default",
-                                                badge: 1,
-                                                "content-available": 1
-                                            }
-                                        },
-                                        headers: {
-                                            "apns-priority": "10",
-                                            "apns-push-type": "alert"
-                                        }
-                                    },
-                                    data: {
-                                        gameId: String(event.id),
-                                        teamName: String(teamName),
-                                        score: `${loser.score}-${winner.score}`,
-                                        league: league
-                                    },
-                                    token: token
-                                };
-
-                                const tokenSuffix = token.slice(-8);
-                                notifications.push(
-                                    fcm.send(payload)
-                                        .then(() => console.log(`📤 FCM sent: ...${tokenSuffix}`))
-                                        .catch(err => console.error(`❌ FCM failed: ...${tokenSuffix}`, err.message))
-                                );
-                            });
-
-                            await Promise.all(notifications);
-                            console.log(`✅ Sent notifications for game ${event.id}: ${seenUsers.size} unique user(s) notified`);
-
-                            t.set(gameRef, { 
+                        // CLAIM the game atomically before sending — create() fails if a
+                        // concurrent run already claimed it, so nobody gets double-pinged.
+                        try {
+                            await gameRef.create({
                                 sentAt: admin.firestore.FieldValue.serverTimestamp(),
                                 matchup: `${teamName} vs ${winnerName}`,
                                 gameDate: gameDateNY,
                                 loserId: loserTeamId,
                                 league: league,
+                                lossStreak: lossStreak,
                                 notifiedUsers: seenUsers.size
                             });
+                        } catch (claimErr) {
+                            console.log(`⏭️ Skipped (claimed by concurrent run): game ${event.id}`);
+                            continue;
+                        }
+
+                        // SEND TO EACH UNIQUE USER
+                        const notifications = [];
+                        seenUsers.forEach((userData) => {
+                            const token = userData.fcmToken;
+
+                            if (!token) return;
+
+                            const payload = {
+                                notification: {
+                                    title,
+                                    body
+                                },
+                                apns: {
+                                    payload: {
+                                        aps: {
+                                            alert: {
+                                                title,
+                                                body
+                                            },
+                                            sound: "default",
+                                            badge: 1,
+                                            "content-available": 1
+                                        }
+                                    },
+                                    headers: {
+                                        "apns-priority": "10",
+                                        "apns-push-type": "alert"
+                                    }
+                                },
+                                data: {
+                                    gameId: String(event.id),
+                                    teamName: String(teamName),
+                                    score: `${loser.score}-${winner.score}`,
+                                    league: league,
+                                    lossStreak: String(lossStreak ?? '')
+                                },
+                                token: token
+                            };
+
+                            const tokenSuffix = token.slice(-8);
+                            notifications.push(
+                                fcm.send(payload)
+                                    .then(() => console.log(`📤 FCM sent: ...${tokenSuffix}`))
+                                    .catch(err => console.error(`❌ FCM failed: ...${tokenSuffix}`, err.message))
+                            );
                         });
+
+                        await Promise.all(notifications);
+                        console.log(`✅ Sent notifications for game ${event.id}: ${seenUsers.size} unique user(s) notified`);
                     } catch (error) {
-                        console.error(`❌ Transaction failed for game ${event.id}:`, error);
+                        console.error(`❌ Alert flow failed for game ${event.id}:`, error);
                     }
                 }
             }
