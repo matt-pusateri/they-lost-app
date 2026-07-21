@@ -355,7 +355,7 @@ function App() {
   });
 
   const [rawGameEvents, setRawGameEvents] = useState([]);
-  const [celebration, setCelebration] = useState(null);
+  const [celebration, setCelebration] = useState<any>(null);
   const [shareModal, setShareModal] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(false);
@@ -437,15 +437,18 @@ function App() {
         tapListenersRef.current = [];
 
         const t1 = await FirebaseMessaging.addListener('notificationActionPerformed', (event) => {
-          const body = event.notification?.body || event.notification?.data?.body || "";
-          const gameId = event.notification?.data?.gameId || event.notification?.data?.gId; 
-          handleNotificationTapRef.current?.({ body, gameId });
+          const data: any = event.notification?.data || {};
+          const body = event.notification?.body || data.body || "";
+          const gameId = data.gameId || data.gId;
+          const detail = data.detail || "";
+          handleNotificationTapRef.current?.({ body, gameId, detail });
         });
 
         const t2 = await LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
           const body = event.notification?.extra?.notificationBody || event.notification?.body || "";
           const gameId = event.notification?.extra?.gameId;
-          handleNotificationTapRef.current?.({ body, gameId });
+          const detail = event.notification?.extra?.detail || "";
+          handleNotificationTapRef.current?.({ body, gameId, detail });
         });
 
         tapListenersRef.current = [t1, t2];
@@ -464,7 +467,7 @@ function App() {
 
   const showCelebrationFromNotification = (payload) => {
     if (!payload) return false;
-    const { body, gameId } = payload;
+    const { body, gameId, detail } = payload;
     const bodyLower = (body || "").toLowerCase();
     const results = gameResultsRef.current;
     
@@ -507,7 +510,8 @@ function App() {
       setCelebration({
         gif: pickRandom(CELEBRATION_GIFS_LIST),
         game: bestMatch,
-        tagline: pickRandom(CELEBRATION_ONELINERS)
+        tagline: pickRandom(CELEBRATION_ONELINERS),
+        detail: detail || null
       });
       setView('scoreboard');
       return true;
@@ -647,13 +651,14 @@ function App() {
          const title = notification.notification?.title || "THEY LOST!";
          const body = notification.notification?.body || "";
          const gameId = notification.data?.gameId;
+         const detail = notification.data?.detail || "";
          LocalNotifications.schedule({
              notifications: [{
                  title,
                  body,
                  id: new Date().getTime(),
                  schedule: { at: new Date(Date.now() + 100) },
-                 extra: { notificationBody: body, notificationTitle: title, gameId }
+                 extra: { notificationBody: body, notificationTitle: title, gameId, detail }
              }]
          });
       });
@@ -1409,6 +1414,9 @@ function App() {
                     </p>
                     <p className="text-6xl font-black text-slate-900 my-2">{celebration.game.opponentTeam.score} - {celebration.game.team.score}</p>
                   </div>
+                  {celebration.detail && (
+                    <p className="text-sm font-medium text-slate-500 max-w-xs mx-auto mb-2 leading-snug">{celebration.detail}</p>
+                  )}
                   <div className="flex items-center gap-2 text-yellow-500 font-bold text-sm tracking-widest uppercase bg-slate-900 px-3 py-1 rounded-full mt-4">
                       <Target size={14} className="fill-current" /> {celebration.tagline} <Target size={14} className="fill-current" />
                   </div>

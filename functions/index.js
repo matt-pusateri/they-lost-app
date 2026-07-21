@@ -199,12 +199,15 @@ const formatFootballLine = (summary, teamId, leader) => {
     const turnovers = ints + fumblesLost;
     if (turnovers < 2) return null;
 
-    const compAtt = leader.stats[idx('completions/passingAttempts')];
-    const yards = leader.stats[idx('passingYards')];
-    const parts = [];
-    if (ints > 0) parts.push(`${ints} INT${ints > 1 ? 's' : ''}`);
-    if (fumblesLost > 0) parts.push(`${fumblesLost} lost fumble${fumblesLost > 1 ? 's' : ''}`);
-    return `${leader.name} went ${compAtt} for ${yards} yards with ${parts.join(' and ')}.`;
+    // Lead with the error itself, not the surrounding stat line — "29/54 for
+    // 244 yards" reads fine even when the real story is 3 picks.
+    if (ints > 0 && fumblesLost > 0) {
+        return `${leader.name} threw ${ints} INT${ints > 1 ? 's' : ''} and lost ${fumblesLost} fumble${fumblesLost > 1 ? 's' : ''}.`;
+    }
+    if (ints > 0) {
+        return `${leader.name} threw ${ints} interception${ints > 1 ? 's' : ''}.`;
+    }
+    return `${leader.name} lost ${fumblesLost} fumble${fumblesLost > 1 ? 's' : ''}.`;
 };
 
 // Only worth a line if they shot poorly (<30% FG) AND scored well under
@@ -627,13 +630,19 @@ exports.checkScores = onSchedule("every 5 minutes", async (event) => {
                         // STREAK MILESTONES: 3+ straight losses upgrades the title
                         const isMilestone = lossStreak !== null && lossStreak >= 3;
                         const title = isMilestone ? "🎉 THEY LOST AGAIN!" : "🎉 THEY LOST!";
-                        let body = randomMessage;
-                        if (statLine) body += ` ${statLine}`;
+
+                        // The push notification body stays short — iOS truncates banners/lock-screen
+                        // text after a line or two, so the box-score dig and streak note go in `data`
+                        // instead, for the app to show in full on the celebration screen after tap.
+                        const body = randomMessage;
+                        const detailParts = [];
+                        if (statLine) detailParts.push(statLine);
                         if (isMilestone) {
-                            body += ` ${teamName} has now dropped ${lossStreak} straight games.`;
+                            detailParts.push(`${teamName} has now dropped ${lossStreak} straight games.`);
                         } else if (lossStreak === 2) {
-                            body += ` That's 2 losses in a row.`;
+                            detailParts.push(`That's 2 losses in a row.`);
                         }
+                        const detail = detailParts.join(' ');
 
                         // DEDUPLICATE by userId field to prevent double-notifications
                         // when a user has both an old token-keyed doc and a new userId-keyed doc.
@@ -700,7 +709,8 @@ exports.checkScores = onSchedule("every 5 minutes", async (event) => {
                                     teamName: String(teamName),
                                     score: `${loser.score}-${winner.score}`,
                                     league: league,
-                                    lossStreak: String(lossStreak ?? '')
+                                    lossStreak: String(lossStreak ?? ''),
+                                    detail: detail
                                 },
                                 token: token
                             };
