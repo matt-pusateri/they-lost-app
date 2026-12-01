@@ -23,3 +23,6 @@ dist-ssr
 *.sln
 *.sw?
 serviceAccountKey.json
+
+# Screenshot-mode captures
+screenshots/output/

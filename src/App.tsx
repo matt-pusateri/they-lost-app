@@ -6,10 +6,144 @@ import { Badge } from '@capawesome/capacitor-badge';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { Share } from '@capacitor/share';
 
-const APP_VERSION = "2.2.4";
-const DEBUG_MODE = false; 
+const APP_VERSION = "3.3";
+const DEBUG_MODE = false;
 const API_BASE = 'https://us-central1-they-lost.cloudfunctions.net/registerToken';
 const APP_ICON = "https://ik.imagekit.io/ipi1yjzh9/theylost%20icon%20512.png";
+
+// ===================== SCREENSHOT MODE =====================
+// Swaps live ESPN data for handcrafted fixture games so every screen shows
+// a specific rivalry loss, for capturing App Store screenshots in the iOS
+// Simulator. Fixtures flow through the app's real matching / loss-detection
+// / celebration logic below — nothing here renders a separate fake UI.
+//
+// SAFETY: SCREENSHOT_ACTIVE requires BOTH the flag below AND a build tagged
+// with --mode screenshot. (import.meta.env.DEV is NOT usable here — it's
+// tied to the vite command, serve vs build, not to --mode, so it's false
+// for every `vite build` output regardless of mode. MODE, a plain string,
+// does follow --mode correctly for builds, so we gate on that instead.)
+// A plain `npm run build` always defaults to --mode production, so a normal
+// release build can never show fixtures even if SCREENSHOT_MODE is left on
+// by accident. To actually activate it, build with `npm run build:screenshot`
+// (vite build --mode screenshot), then `npx cap sync ios` and run on the
+// simulator. See screenshots/README.md.
+type ScreenshotScene =
+  | 'scoreboard'
+  | 'celebrate-yankees'
+  | 'celebrate-duke'
+  | 'celebrate-celtics'
+  | 'celebrate-cowboys'
+  | 'celebrate-packers'
+  | 'enemies'
+  | 'share-duke';
+
+const SCREENSHOT_MODE = false;
+const SCREENSHOT_SCENE: ScreenshotScene = 'celebrate-yankees';
+const SCREENSHOT_ACTIVE = SCREENSHOT_MODE && import.meta.env.MODE === 'screenshot';
+
+const SCREENSHOT_HATED_TEAMS = ['nyy_mlb', 'duke', 'bos_nba', 'dal_nfl', 'gb_nfl', 'ala_fb'];
+
+const SCREENSHOT_ENABLED_LEAGUES: Record<string, boolean> = {
+  NCAA: true, CFB: true, NBA: true, NFL: true, MLB: true, WNBA: false, PL: false
+};
+
+// Relative to right now, so fixtures always land inside the app's
+// today/yesterday fetch window no matter when the screenshots are taken.
+const screenshotGameDate = (daysAgoCount: number, hour: number): string => {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgoCount);
+  d.setHours(hour, 0, 0, 0);
+  return d.toISOString();
+};
+
+// Shaped exactly like the event objects checkLiveScores() reads from ESPN's
+// scoreboard endpoint: competitions[0].competitors[], status.type.completed,
+// team.abbreviation/location/name/color, score as a string, plus the
+// _league tag the real fetch path attaches onto every event after the request.
+const buildScreenshotEvent = (opts: {
+  id: string; league: string; daysAgoCount: number; hour: number;
+  homeAbbr: string; homeLocation: string; homeMascot: string; homeColor: string; homeScore: number;
+  awayAbbr: string; awayLocation: string; awayMascot: string; awayColor: string; awayScore: number;
+}) => {
+  const dateIso = screenshotGameDate(opts.daysAgoCount, opts.hour);
+  const homeWon = opts.homeScore > opts.awayScore;
+  return {
+    id: opts.id,
+    date: dateIso,
+    status: {
+      type: { id: '3', name: 'STATUS_FINAL', state: 'post', completed: true, description: 'Final', detail: 'Final', shortDetail: 'Final' }
+    },
+    competitions: [{
+      id: opts.id,
+      date: dateIso,
+      competitors: [
+        {
+          id: `${opts.id}-home`, homeAway: 'home', winner: homeWon, score: String(opts.homeScore),
+          team: { id: `${opts.id}-home-team`, abbreviation: opts.homeAbbr, location: opts.homeLocation, name: opts.homeMascot, displayName: `${opts.homeLocation} ${opts.homeMascot}`, color: opts.homeColor }
+        },
+        {
+          id: `${opts.id}-away`, homeAway: 'away', winner: !homeWon, score: String(opts.awayScore),
+          team: { id: `${opts.id}-away-team`, abbreviation: opts.awayAbbr, location: opts.awayLocation, name: opts.awayMascot, displayName: `${opts.awayLocation} ${opts.awayMascot}`, color: opts.awayColor }
+        }
+      ]
+    }],
+    _league: opts.league
+  };
+};
+
+const SCREENSHOT_FIXTURES = [
+  buildScreenshotEvent({
+    id: 'screenshot-yankees', league: 'MLB', daysAgoCount: 1, hour: 22,
+    homeAbbr: 'BOS', homeLocation: 'Boston', homeMascot: 'Red Sox', homeColor: 'BD3039', homeScore: 9,
+    awayAbbr: 'NYY', awayLocation: 'New York', awayMascot: 'Yankees', awayColor: '003087', awayScore: 1
+  }),
+  buildScreenshotEvent({
+    id: 'screenshot-duke', league: 'NCAA', daysAgoCount: 1, hour: 21,
+    homeAbbr: 'UNC', homeLocation: 'North Carolina', homeMascot: 'Tar Heels', homeColor: '4B9CD3', homeScore: 79,
+    awayAbbr: 'DUKE', awayLocation: 'Duke', awayMascot: 'Blue Devils', awayColor: '003087', awayScore: 64
+  }),
+  buildScreenshotEvent({
+    id: 'screenshot-celtics', league: 'NBA', daysAgoCount: 0, hour: 20,
+    homeAbbr: 'LAL', homeLocation: 'LA', homeMascot: 'Lakers', homeColor: '552583', homeScore: 118,
+    awayAbbr: 'BOS', awayLocation: 'Boston', awayMascot: 'Celtics', awayColor: '007A33', awayScore: 97
+  }),
+  buildScreenshotEvent({
+    id: 'screenshot-cowboys', league: 'NFL', daysAgoCount: 1, hour: 16,
+    homeAbbr: 'PHI', homeLocation: 'Philadelphia', homeMascot: 'Eagles', homeColor: '004C54', homeScore: 34,
+    awayAbbr: 'DAL', awayLocation: 'Dallas', awayMascot: 'Cowboys', awayColor: '003594', awayScore: 10
+  }),
+  buildScreenshotEvent({
+    id: 'screenshot-packers', league: 'NFL', daysAgoCount: 0, hour: 13,
+    homeAbbr: 'CHI', homeLocation: 'Chicago', homeMascot: 'Bears', homeColor: '0B162A', homeScore: 27,
+    awayAbbr: 'GB', awayLocation: 'Green Bay', awayMascot: 'Packers', awayColor: '203731', awayScore: 13
+  }),
+  buildScreenshotEvent({
+    id: 'screenshot-alabama', league: 'CFB', daysAgoCount: 2, hour: 19,
+    homeAbbr: 'AUB', homeLocation: 'Auburn', homeMascot: 'Tigers', homeColor: '0C2340', homeScore: 31,
+    awayAbbr: 'ALA', awayLocation: 'Alabama', awayMascot: 'Crimson Tide', awayColor: '9E1B32', awayScore: 17
+  })
+];
+
+// Maps each celebrate-* scene to the one fixture gameId that should stay
+// "new" (unnotified) so exactly its celebration fires through the real
+// celebration-trigger effect below. Scenes not listed here mark every
+// fixture as already notified, so no celebration overlay appears on launch.
+const SCREENSHOT_SCENE_TARGET_GAME_ID: Partial<Record<ScreenshotScene, string>> = {
+  'celebrate-yankees': 'screenshot-yankees',
+  'celebrate-duke': 'screenshot-duke',
+  'celebrate-celtics': 'screenshot-celtics',
+  'celebrate-cowboys': 'screenshot-cowboys',
+  'celebrate-packers': 'screenshot-packers'
+};
+
+const getScreenshotNotifiedGames = (): Record<string, number> => {
+  const now = Date.now();
+  const targetGameId = SCREENSHOT_SCENE_TARGET_GAME_ID[SCREENSHOT_SCENE];
+  return Object.fromEntries(
+    SCREENSHOT_FIXTURES.filter(ev => ev.id !== targetGameId).map(ev => [ev.id, now])
+  );
+};
+// =================== END SCREENSHOT MODE (constants) ===================
 
 const THEMES = {
   professional: { name: "Professional", bg: "bg-slate-100", text: "text-slate-900", header: "bg-blue-600 text-white shadow-md", card: "bg-white border-slate-200 shadow-sm rounded-2xl", accent: "text-blue-600", accentBg: "bg-blue-50", buttonPrimary: "bg-blue-900 text-white", buttonSecondary: "bg-slate-200 text-slate-700 hover:bg-slate-300", lossBanner: "bg-green-600 text-white" },
@@ -199,7 +333,8 @@ const copyToClipboard = async (text) => {
 };
 
 // ---- HELPER: pick random item from array (stable outside render) ----
-const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
+// SCREENSHOT MODE: always the first element, so retaken shots are pixel-identical.
+const pickRandom = (arr) => SCREENSHOT_ACTIVE ? arr[0] : arr[Math.floor(Math.random() * arr.length)];
 
 const Confetti = () => {
   return (
@@ -304,8 +439,13 @@ function Onboarding({ onComplete }) {
 }
 
 function App() {
-  const [view, setView] = useState('scoreboard');
+  const [view, setView] = useState(() => {
+    // SCREENSHOT MODE: the 'enemies' scene opens straight into the team picker.
+    if (SCREENSHOT_ACTIVE && SCREENSHOT_SCENE === 'enemies') return 'manage';
+    return 'scoreboard';
+  });
   const [activeLeague, setActiveLeague] = useState(() => {
+    if (SCREENSHOT_ACTIVE) return 'MLB'; // SCREENSHOT MODE: deterministic starting tab
     try {
       const leagues = { ...getSeasonalDefaults(), ...getLeagueOverrides() };
       return Object.keys(leagues).find(l => leagues[l]) || 'MLB';
@@ -320,15 +460,18 @@ function App() {
   const [copiedIndex, setCopiedIndex] = useState(null);
   const [imgError, setImgError] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(() => {
+    if (SCREENSHOT_ACTIVE) return false; // SCREENSHOT MODE: never show onboarding
     try { return localStorage.getItem('tl_onboarded') !== 'true'; } catch (e) { return true; }
   });
 
   const [enabledLeagues, setEnabledLeagues] = useState(() => {
+    if (SCREENSHOT_ACTIVE) return SCREENSHOT_ENABLED_LEAGUES; // SCREENSHOT MODE: fixed leagues, never touches localStorage
     try {
       return { ...getSeasonalDefaults(), ...getLeagueOverrides() };
     } catch (e) { return getSeasonalDefaults(); }
   });
   const [hatedTeams, setHatedTeams] = useState(() => {
+    if (SCREENSHOT_ACTIVE) return SCREENSHOT_HATED_TEAMS; // SCREENSHOT MODE: fixture teams, never touches localStorage
     try { return JSON.parse(localStorage.getItem('tl_hated_teams') || '[]'); } catch (e) { return []; }
   });
   
@@ -343,6 +486,9 @@ function App() {
   });
 
   const [notifiedGames, setNotifiedGames] = useState(() => {
+    // SCREENSHOT MODE: pre-seed so only the target scene's game is "new" —
+    // never reads real on-device notification history.
+    if (SCREENSHOT_ACTIVE) return getScreenshotNotifiedGames();
     try {
       const stored = JSON.parse(localStorage.getItem('tl_notified_games') || '{}');
       const cutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
@@ -354,7 +500,9 @@ function App() {
     } catch (e) { return {}; }
   });
 
-  const [rawGameEvents, setRawGameEvents] = useState([]);
+  const [rawGameEvents, setRawGameEvents] = useState<any[]>(() => (
+    SCREENSHOT_ACTIVE ? SCREENSHOT_FIXTURES : [] // SCREENSHOT MODE: fixtures instead of a live fetch
+  ));
   const [celebration, setCelebration] = useState<any>(null);
   const [shareModal, setShareModal] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -403,7 +551,7 @@ function App() {
 
   const pushListenersRef = useRef([]);
   const touchStartXRef = useRef(null);
-  const gameResultsRef = useRef([]);
+  const gameResultsRef = useRef<any[]>([]);
   
   // Now stores the payload object {body, gameId}
   const pendingNotificationRef = useRef(null);
@@ -578,8 +726,8 @@ function App() {
         await LocalNotifications.requestPermissions();
         await LocalNotifications.schedule({
             notifications: [{
-                title: "🔔 It Works!",
-                body: "If you see this outside the app, your permissions are perfect.",
+                title: "THEY LOST! 🎉",
+                body: "The New York Yankees lost 9-1 to the Boston Red Sox.",
                 id: 1,
                 schedule: { at: new Date(Date.now() + 2000) },
                 sound: null,
@@ -601,8 +749,8 @@ function App() {
   const initNativeRegistration = async () => {
     try {
       const platform = Capacitor.getPlatform();
-      setBridgeStatus(String(platform)); 
-      
+      setBridgeStatus(String(platform));
+
       const isNative = Capacitor.isNativePlatform();
       
       if (!isNative) { 
@@ -734,6 +882,7 @@ function App() {
   }, []);
 
   const checkLiveScores = useCallback(async (showLoader = true) => {
+    if (SCREENSHOT_ACTIVE) return; // SCREENSHOT MODE: fixtures are already loaded; never hit the live API
     if (showLoader) {
       setLoading(true);
       setRandomSeed(prev => prev + 1); 
@@ -792,12 +941,14 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (SCREENSHOT_ACTIVE) return; // SCREENSHOT MODE: skip native registration + live fetch; fixtures are already loaded
     setTimeout(() => initNativeRegistration(), 1500);
     checkLiveScores();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); 
+  }, []);
 
   useEffect(() => {
+    if (SCREENSHOT_ACTIVE) return; // SCREENSHOT MODE: never persist the fixture league selection
     try {
       const seasonal = getSeasonalDefaults();
       const overrides: Record<string, boolean> = {};
@@ -813,6 +964,7 @@ function App() {
   }, [enabledLeagues]);
 
   useEffect(() => {
+    if (SCREENSHOT_ACTIVE) return; // SCREENSHOT MODE: never persist or sync the fixture hated-teams list
     try {
       localStorage.setItem('tl_hated_teams', JSON.stringify(hatedTeams));
       if (fcmToken) syncPreferencesWithServer(fcmToken, hatedTeams);
@@ -820,6 +972,7 @@ function App() {
   }, [hatedTeams]);
 
   useEffect(() => {
+    if (SCREENSHOT_ACTIVE) return; // SCREENSHOT MODE: never persist fixture notified-games state
     try {
       localStorage.setItem('tl_notified_games', JSON.stringify(notifiedGames));
     } catch (e) {}
@@ -847,8 +1000,8 @@ function App() {
   // FIX: Properly handle "Meteor Games" where both teams are hated, so the winner isn't displayed as the loser.
   const gameResults = useMemo(() => {
       return rawGameEvents.map(event => {
-        const h = event.competitions[0].competitors.find(c=>c.homeAway==='home');
-        const a = event.competitions[0].competitors.find(c=>c.homeAway==='away');
+        const h = event.competitions[0].competitors.find((c: any) => c.homeAway === 'home');
+        const a = event.competitions[0].competitors.find((c: any) => c.homeAway === 'away');
         if(!h||!a) return null;
         
         const isHated = (tObj) => {
@@ -992,8 +1145,8 @@ function App() {
         if (tData) {
           const existingLossIds = rawGameEvents.filter(event => {
             if (!event.status?.type?.completed && event.status?.type?.state !== 'post') return false;
-            const h = event.competitions?.[0]?.competitors?.find(c => c.homeAway === 'home');
-            const a = event.competitions?.[0]?.competitors?.find(c => c.homeAway === 'away');
+            const h = event.competitions?.[0]?.competitors?.find((c: any) => c.homeAway === 'home');
+            const a = event.competitions?.[0]?.competitors?.find((c: any) => c.homeAway === 'away');
             if (!h || !a) return false;
             if (event._league !== tData.league) return false;
             
@@ -1050,7 +1203,7 @@ function App() {
       return pickRandom([
         `Double-stuf! The ${names[0]} AND the ${names[1]} both lost!`,
         `Two for one! The ${names[0]} AND the ${names[1]} lost!`,
-        `What a night. The ${names[0]} AND the ${names[1]}. Both gone.`,
+        `What a night. The ${names[0]} AND the ${names[1]}. Both went down.`,
         `A perfect pair! The ${names[0]} AND the ${names[1]} both lost!`,
         `Oh, this is beautiful. The ${names[0]} AND the ${names[1]} lost.`,
       ]);
@@ -1180,6 +1333,15 @@ function App() {
     setShareModal(null);
   };
 
+  useEffect(() => {
+    // SCREENSHOT MODE: 'share-duke' opens the in-app "Rub It In" share sheet
+    // for the Duke loss on launch, instead of the native iOS share sheet.
+    if (!SCREENSHOT_ACTIVE || SCREENSHOT_SCENE !== 'share-duke') return;
+    const dukeLoss = displayResults.find(g => !!g && g.gameId === 'screenshot-duke');
+    if (dukeLoss) openShare(dukeLoss);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   if (showOnboarding) return <Onboarding onComplete={() => { try { localStorage.setItem('tl_onboarded','true'); } catch(e) {} setShowOnboarding(false); setView('scoreboard'); }} />;
 
   return (
@@ -1286,17 +1448,17 @@ function App() {
 
         {view === 'settings' && (
           <div className="space-y-6">
-            {DEBUG_MODE && (<>
+            {DEBUG_MODE && !SCREENSHOT_ACTIVE && (<>
             <button onClick={() => initNativeRegistration()} className="w-full p-4 bg-blue-600 text-white font-black rounded-xl shadow-lg flex items-center justify-center gap-2 active:scale-95 transition-transform italic uppercase tracking-tighter">
               <Zap size={20}/> Force Handshake Retry
             </button>
             <button onClick={() => setCelebration({
                 gif: CELEBRATION_GIFS_LIST[0],
-                tagline: "TESTING 1, 2, 3...",
+                tagline: "THE YANKEES LOST!",
                 game: {
-                    team: { name: "Duke", score: 60, color: '#003087' },
-                    opponentTeam: { name: "UNC", score: 85, color: '#4B9CD3' },
-                    league: "NCAA"
+                    team: { name: "Yankees", score: 1, color: '#003087' },
+                    opponentTeam: { name: "Red Sox", score: 9, color: '#BD3039' },
+                    league: "MLB"
                 }
             })} className="w-full p-4 bg-purple-600 text-white font-black rounded-xl shadow-lg flex items-center justify-center gap-2 active:scale-95 transition-transform italic uppercase tracking-tighter">
                 <PartyPopper size={20}/> Test Celebration
@@ -1363,7 +1525,7 @@ function App() {
 
       <footer className="p-2 px-4 bg-black/5 text-[10px] font-mono flex justify-between items-center border-t shrink-0">
         <span className="opacity-40">v{APP_VERSION}</span>
-        {DEBUG_MODE && (
+        {DEBUG_MODE && !SCREENSHOT_ACTIVE && (
         <div className="flex gap-4 cursor-pointer" onClick={() => lastError && alert(`Bridge Error:\n\n${lastError}`)}>
           <span className="text-blue-600 font-bold">{syncStatus} • {debugMsg}</span>
         </div>

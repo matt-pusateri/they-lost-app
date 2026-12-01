@@ -1,0 +1,12 @@
+{
+  "Simulator Target Bundle": "com.mattpusateri.theylost",
+  "aps": {
+    "alert": {
+      "title": "🎉 THEY LOST!",
+      "body": "FINAL: Boston Red Sox beats NY Yankees, 9-1."
+    },
+    "sound": "default",
+    "badge": 1,
+    "content-available": 1
+  }
+}

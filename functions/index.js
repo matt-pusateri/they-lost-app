@@ -374,6 +374,12 @@ const buildStatLine = async (league, loser, winner, event) => {
     return candidates.length > 0 ? candidates[0] : null;
 };
 
+// --- STREAK WORDING ---
+const ORDINAL_WORDS = { 2: 'Second', 3: 'Third', 4: 'Fourth', 5: 'Fifth', 6: 'Sixth', 7: 'Seventh', 8: 'Eighth', 9: 'Ninth', 10: 'Tenth' };
+const NUMBER_WORDS = { 2: 'two', 3: 'three', 4: 'four', 5: 'five', 6: 'six', 7: 'seven', 8: 'eight', 9: 'nine', 10: 'ten' };
+const ordinalWord = (n) => ORDINAL_WORDS[n] || `${n}th`;
+const numberWord = (n) => NUMBER_WORDS[n] || String(n);
+
 // --- LOSS STREAK TRACKER ---
 // Records every completed game (once) in processed_results and keeps a running
 // loss streak per team in team_streaks. Returns the loser's current streak
@@ -595,7 +601,21 @@ exports.checkScores = onSchedule("every 5 minutes", async (event) => {
 
                         let messageStyles;
 
-                        if (isBigMargin) {
+                        // STREAK-AWARE COPY: 2+ straight losses puts the streak right in the alert text.
+                        const hasStreak = lossStreak !== null && lossStreak >= 2;
+
+                        if (hasStreak) {
+                          const ord = ordinalWord(lossStreak);
+                          const straight = numberWord(lossStreak);
+                          messageStyles = [
+                            `Oh, yeah! ${teamName} lose to ${winnerName}, ${finalScore}. ${ord} loss in a row! 🔥`,
+                            `${winnerName} beat ${teamName}, ${finalScore}! That's ${straight} straight losses for ${teamName}. Life is good! 😌`,
+                            `${teamName} lost to ${winnerName}, ${finalScore}. ${ord} straight L! 📉`,
+                            `Keep it coming! ${winnerName} beat ${teamName}, ${finalScore}. ${ord} loss in a row! 🎉`,
+                            `${teamName} fell to ${winnerName}, ${finalScore}. That's ${straight} in a row! 👀`,
+                            `The slide continues. ${teamName} lost ${finalScore} to ${winnerName}. ${ord} straight! ⚖️`
+                          ];
+                        } else if (isBigMargin) {
                           messageStyles = [
                             `All is right with the world. ${teamName} lost by ${margin}, ${finalScore}! 🌍`,
                             `${teamName} got demolished ${finalScore}. 📉`,
@@ -635,13 +655,9 @@ exports.checkScores = onSchedule("every 5 minutes", async (event) => {
                         // text after a line or two, so the box-score dig and streak note go in `data`
                         // instead, for the app to show in full on the celebration screen after tap.
                         const body = randomMessage;
+                        // (The streak itself is now stated in the body for 2+ losses.)
                         const detailParts = [];
                         if (statLine) detailParts.push(statLine);
-                        if (isMilestone) {
-                            detailParts.push(`${teamName} has now dropped ${lossStreak} straight games.`);
-                        } else if (lossStreak === 2) {
-                            detailParts.push(`That's 2 losses in a row.`);
-                        }
                         const detail = detailParts.join(' ');
 
                         // DEDUPLICATE by userId field to prevent double-notifications

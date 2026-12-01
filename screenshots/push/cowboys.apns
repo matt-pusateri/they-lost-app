@@ -1,0 +1,12 @@
+{
+  "Simulator Target Bundle": "com.mattpusateri.theylost",
+  "aps": {
+    "alert": {
+      "title": "🎉 THEY LOST!",
+      "body": "FINAL: Philadelphia Eagles beats Dallas, 34-10."
+    },
+    "sound": "default",
+    "badge": 1,
+    "content-available": 1
+  }
+}

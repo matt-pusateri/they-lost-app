@@ -1,0 +1,12 @@
+{
+  "Simulator Target Bundle": "com.mattpusateri.theylost",
+  "aps": {
+    "alert": {
+      "title": "🎉 THEY LOST!",
+      "body": "FINAL: Los Angeles Lakers beats Boston, 118-97."
+    },
+    "sound": "default",
+    "badge": 1,
+    "content-available": 1
+  }
+}
