@@ -6,7 +6,7 @@ import { Badge } from '@capawesome/capacitor-badge';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { Share } from '@capacitor/share';
 
-const APP_VERSION = "3.3";
+const APP_VERSION = "3.4";
 const DEBUG_MODE = false;
 const API_BASE = 'https://us-central1-they-lost.cloudfunctions.net/registerToken';
 const APP_ICON = "https://ik.imagekit.io/ipi1yjzh9/theylost%20icon%20512.png";
@@ -34,14 +34,19 @@ type ScreenshotScene =
   | 'celebrate-celtics'
   | 'celebrate-cowboys'
   | 'celebrate-packers'
+  | 'celebrate-lsu'
   | 'enemies'
   | 'share-duke';
 
 const SCREENSHOT_MODE = false;
-const SCREENSHOT_SCENE: ScreenshotScene = 'celebrate-yankees';
+const SCREENSHOT_SCENE: ScreenshotScene = 'celebrate-lsu';
+// Which CELEBRATION_GIFS_LIST entry the screenshot build shows (0 = first, the Elmo one).
+const SCREENSHOT_GIF_INDEX = 3;
+// Which line from each "rub it in" category (Casual / THEY LOST / Toxic) the screenshot build shows.
+const SCREENSHOT_SHARE_INDEX = 2;
 const SCREENSHOT_ACTIVE = SCREENSHOT_MODE && import.meta.env.MODE === 'screenshot';
 
-const SCREENSHOT_HATED_TEAMS = ['nyy_mlb', 'duke', 'bos_nba', 'dal_nfl', 'gb_nfl', 'ala_fb'];
+const SCREENSHOT_HATED_TEAMS = ['nyy_mlb', 'duke', 'bos_nba', 'dal_nfl', 'gb_nfl', 'ala_fb', 'lsu'];
 
 const SCREENSHOT_ENABLED_LEAGUES: Record<string, boolean> = {
   NCAA: true, CFB: true, NBA: true, NFL: true, MLB: true, WNBA: false, PL: false
@@ -91,7 +96,7 @@ const buildScreenshotEvent = (opts: {
   };
 };
 
-const SCREENSHOT_FIXTURES = [
+const SCREENSHOT_FIXTURES = !SCREENSHOT_ACTIVE ? [] : [
   buildScreenshotEvent({
     id: 'screenshot-yankees', league: 'MLB', daysAgoCount: 1, hour: 22,
     homeAbbr: 'BOS', homeLocation: 'Boston', homeMascot: 'Red Sox', homeColor: 'BD3039', homeScore: 9,
@@ -118,6 +123,11 @@ const SCREENSHOT_FIXTURES = [
     awayAbbr: 'GB', awayLocation: 'Green Bay', awayMascot: 'Packers', awayColor: '203731', awayScore: 13
   }),
   buildScreenshotEvent({
+    id: 'screenshot-lsu', league: 'CFB', daysAgoCount: 1, hour: 20,
+    homeAbbr: 'ND', homeLocation: 'Notre Dame', homeMascot: 'Fighting Irish', homeColor: '0C2340', homeScore: 31,
+    awayAbbr: 'LSU', awayLocation: 'LSU', awayMascot: 'Tigers', awayColor: '461D7C', awayScore: 17
+  }),
+  buildScreenshotEvent({
     id: 'screenshot-alabama', league: 'CFB', daysAgoCount: 2, hour: 19,
     homeAbbr: 'AUB', homeLocation: 'Auburn', homeMascot: 'Tigers', homeColor: '0C2340', homeScore: 31,
     awayAbbr: 'ALA', awayLocation: 'Alabama', awayMascot: 'Crimson Tide', awayColor: '9E1B32', awayScore: 17
@@ -133,7 +143,8 @@ const SCREENSHOT_SCENE_TARGET_GAME_ID: Partial<Record<ScreenshotScene, string>> 
   'celebrate-duke': 'screenshot-duke',
   'celebrate-celtics': 'screenshot-celtics',
   'celebrate-cowboys': 'screenshot-cowboys',
-  'celebrate-packers': 'screenshot-packers'
+  'celebrate-packers': 'screenshot-packers',
+  'celebrate-lsu': 'screenshot-lsu'
 };
 
 const getScreenshotNotifiedGames = (): Record<string, number> => {
@@ -334,6 +345,7 @@ const copyToClipboard = async (text) => {
 
 // ---- HELPER: pick random item from array (stable outside render) ----
 // SCREENSHOT MODE: always the first element, so retaken shots are pixel-identical.
+const pickCelebrationGif = () => SCREENSHOT_ACTIVE ? CELEBRATION_GIFS_LIST[SCREENSHOT_GIF_INDEX] : pickRandom(CELEBRATION_GIFS_LIST);
 const pickRandom = (arr) => SCREENSHOT_ACTIVE ? arr[0] : arr[Math.floor(Math.random() * arr.length)];
 
 const Confetti = () => {
@@ -656,7 +668,7 @@ function App() {
     
     if (bestMatch) {
       setCelebration({
-        gif: pickRandom(CELEBRATION_GIFS_LIST),
+        gif: pickCelebrationGif(),
         game: bestMatch,
         tagline: pickRandom(CELEBRATION_ONELINERS),
         detail: detail || null
@@ -812,7 +824,7 @@ function App() {
       });
 
       const h2 = await FirebaseMessaging.addListener('tokenReceived', (event) => {
-        console.log("🔄 FCM token refreshed:", event.token);
+        console.log("🔄 FCM token refreshed");
         setFcmToken(event.token);
         syncPreferencesWithServer(event.token, hatedTeamsRef.current);
       });
@@ -830,7 +842,7 @@ function App() {
   const attemptGetToken = async () => {
     try {
       const result = await FirebaseMessaging.getToken();
-      console.log("✅ FCM Token received:", result.token);
+      console.log("✅ FCM Token received");
       tokenReceivedRef.current = true;
       registerRetryCountRef.current = 0;
       setFcmToken(result.token);
@@ -928,7 +940,9 @@ function App() {
 
       const currentLeagues = enabledLeaguesRef.current;
       const targets = Object.keys(currentLeagues).filter(l => currentLeagues[l]);
-      const allRaw = (await Promise.all(targets.map(fetchLeague))).flat();
+      const allRaw = (await Promise.all(targets.map(lg =>
+        fetchLeague(lg).catch(err => { console.error(`Fetch failed for ${lg}:`, err); return []; })
+      ))).flat();
       const uniq = Array.from(new Map(allRaw.map(e => [e.id, e])).values());
       
       setDebugMsg(`Lgs: ${targets.length} | Raw: ${uniq.length}`);
@@ -1043,6 +1057,10 @@ function App() {
                 status = 'LOST';
                 pRaw = a;
                 oRaw = h;
+            } else if (sH === sA) {
+                status = 'TIE';
+                pRaw = hatedHome ? h : a;
+                oRaw = hatedHome ? a : h;
             } else {
                 status = 'WON';
                 pRaw = hatedHome ? h : a;
@@ -1083,7 +1101,7 @@ function App() {
 
     if (newLosses.length === 1) {
       setCelebration({
-        gif: pickRandom(CELEBRATION_GIFS_LIST),
+        gif: pickCelebrationGif(),
         game: newLosses[0],
         tagline: pickRandom(CELEBRATION_ONELINERS)
       });
@@ -1092,7 +1110,7 @@ function App() {
       const sorted = ([...newLosses] as any[]).sort((a, b) => new Date(a.gameDate).getTime() - new Date(b.gameDate).getTime());
       setCelebrationStories({
         losses: sorted,
-        gifs: sorted.map(() => pickRandom(CELEBRATION_GIFS_LIST)),
+        gifs: sorted.map(() => pickCelebrationGif()),
         taglines: sorted.map(() => pickRandom(CELEBRATION_ONELINERS))
       });
       setNotifiedGames(prev => ({ ...prev, ...Object.fromEntries(newLosses.filter(g => g != null).map(g => [g.gameId, Date.now()])) }));
@@ -1311,7 +1329,7 @@ function App() {
     setShareOptions(
       Object.entries(lib).map(([k, v]) => ({
         label: k,
-        text: format(pickRandom(v))
+        text: format(SCREENSHOT_ACTIVE ? v[SCREENSHOT_SHARE_INDEX] : pickRandom(v))
       }))
     );
     setShareModal(g);
@@ -1665,7 +1683,7 @@ function App() {
 }
 
 window.onerror = function(message, source, lineno, colno, error) {
-  if (!message.includes('Script error')) {
+  if (DEBUG_MODE && !String(message).includes('Script error')) {
     alert(`System Error: ${message}`);
   }
 };
